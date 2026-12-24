@@ -1,0 +1,35 @@
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+captures/
+
+# C++ / CMake
+.cxx/
+
+# ML Models (download via script or Gradle task instead of committing huge binaries)
+*.task
+*.tflite
+*.onnx
+*.pt
+*.engine
+
+# Test Media
+*.mp4
+*.mov
+*.mkv
+*.png
+*.jpg
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
