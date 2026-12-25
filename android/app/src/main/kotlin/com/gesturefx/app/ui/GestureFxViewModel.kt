@@ -18,12 +18,14 @@ import com.gesturefx.app.model.EnergyFxMode
 import com.gesturefx.app.model.FreezeRect
 import com.gesturefx.app.model.GestureEvent
 import com.gesturefx.app.model.HandTrackingState
+import com.gesturefx.app.model.HoloShape
 import com.gesturefx.app.model.InteractionMode
 import com.gesturefx.app.model.PersonMaskFrame
 import com.gesturefx.app.model.PortalShape
 import com.gesturefx.app.model.ShaderEffect
 import com.gesturefx.app.model.StudioUiState
 import com.gesturefx.app.model.TimeWarpMode
+import com.gesturefx.app.presets.PresetRecipe
 import com.gesturefx.app.recording.VideoAudioRecorder
 import com.gesturefx.app.tracking.HandTrackingWorker
 import com.gesturefx.app.tracking.PersonSegmenterWorker
@@ -90,6 +92,10 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
                     dominantGesture = handSnapshot.dominantGesture
                 )
             }
+        },
+        onTierChanged = { tier ->
+            handWorker.setRecommendedStride(tier.mlFrameStride)
+            _uiState.update { it.copy(performanceTier = tier) }
         },
         onRendererError = { msg ->
             _uiState.update { it.copy(errorMessage = msg) }
@@ -345,6 +351,69 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         } else if (!next) {
             showToast("Audio-Reactive OFF")
         }
+    }
+
+    // Phase 4 controls: AirDraw, HoloGesture 3D, and Shareable JSON Preset Recipes.
+    fun toggleAirDraw() {
+        val next = !_uiState.value.airDrawEnabled
+        _uiState.update { it.copy(airDrawEnabled = next) }
+        renderer.setAirDrawEnabled(next)
+        showToast(if (next) "AirDraw ON (index finger or drag)" else "AirDraw OFF")
+    }
+
+    fun clearAirDraw() {
+        renderer.clearAirDraw()
+        showToast("AirDraw cleared")
+    }
+
+    fun pushAirDrawSegment(ax: Float, ayGl: Float, bx: Float, byGl: Float) {
+        renderer.pushAirDrawSegment(ax, ayGl, bx, byGl)
+    }
+
+    fun selectHoloShape(shape: HoloShape) {
+        _uiState.update { it.copy(holoShape = shape) }
+        renderer.setHoloShape(shape)
+    }
+
+    fun applyPreset(recipe: PresetRecipe) {
+        selectOuterEffect(recipe.outerEffect)
+        selectPortalEffect(recipe.portalEffect)
+        if (_uiState.value.portalShape != recipe.portalShape) {
+            _uiState.update { it.copy(portalShape = recipe.portalShape) }
+            renderer.setPortalShape(recipe.portalShape)
+        }
+        setFreezeFeather(recipe.freezeFeather)
+        selectCloakMode(recipe.cloakMode)
+        selectTimeWarpMode(recipe.timeWarpMode)
+        _uiState.update {
+            it.copy(
+                fluidEnabled = recipe.fluidEnabled,
+                datamoshEnabled = recipe.datamoshEnabled,
+                energyFxMode = recipe.energyFxMode,
+                airDrawEnabled = recipe.airDrawEnabled,
+                holoShape = recipe.holoShape
+            )
+        }
+        renderer.setFluidEnabled(recipe.fluidEnabled)
+        renderer.setDatamoshEnabled(recipe.datamoshEnabled)
+        renderer.setEnergyFxMode(recipe.energyFxMode)
+        renderer.setAirDrawEnabled(recipe.airDrawEnabled)
+        renderer.setHoloShape(recipe.holoShape)
+        renderer.triggerFlash()
+        showToast("Preset: ${recipe.name}")
+    }
+
+    fun exportCurrentPresetJson(): String {
+        return PresetRecipe.fromUiState(_uiState.value).toJson()
+    }
+
+    fun importPresetJson(rawJson: String) {
+        val parsed = PresetRecipe.fromJson(rawJson)
+        if (parsed == null) {
+            showToast("Clipboard has no valid GestureFX JSON preset")
+            return
+        }
+        applyPreset(parsed)
     }
 
     fun switchCamera() {

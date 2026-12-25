@@ -9,6 +9,7 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
@@ -18,6 +19,8 @@ import com.gesturefx.app.model.CloakMode
 import com.gesturefx.app.model.EnergyFxMode
 import com.gesturefx.app.model.FreezeRect
 import com.gesturefx.app.model.HandTrackingState
+import com.gesturefx.app.model.HoloShape
+import com.gesturefx.app.model.PerformanceTier
 import com.gesturefx.app.model.PersonMaskFrame
 import com.gesturefx.app.model.PortalBounds
 import com.gesturefx.app.model.PortalShape
@@ -32,6 +35,7 @@ import kotlin.math.abs
  * CameraX SurfaceTexture (OES) -> liveFbo (RGBA8 upright/mirrored/cropped)
  *   -> Phase 2 Cloak / Clone Trail / Slit-Scan Time Warp
  *   -> Phase 3 Datamosh / Stable Fluids / Energy VFX
+ *   -> Phase 4 AirDraw / HoloGesture 3D Fresnel
  *   -> optional FrameRingBuffer (Past-Time Portal)
  *   -> optional Outer & Inner ShaderPasses (with Audio-Reactive uniforms)
  *   -> persistent Freeze Patch composite
@@ -44,6 +48,7 @@ class GestureFxRenderer(
     private val audioStateRef: AtomicReference<AudioReactiveState>,
     private val onSurfaceTextureReady: (SurfaceTexture) -> Unit,
     private val onStatsUpdate: (fps: Float, freezeCount: Int, ringBufferActive: Boolean, hasCleanPlate: Boolean, cloneCount: Int) -> Unit,
+    private val onTierChanged: (PerformanceTier) -> Unit,
     private val onRendererError: (String) -> Unit
 ) {
     private val appContext = context.applicationContext
@@ -124,6 +129,10 @@ class GestureFxRenderer(
     private val shaderPasses = mutableMapOf<ShaderEffect, ShaderPass>()
     private lateinit var passthroughPass: ShaderPass
     private var phase3Engine: Phase3VfxEngine? = null
+    private var phase4Engine: Phase4VfxEngine? = null
+    private val governor = AdaptivePerformanceGovernor()
+    private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    private var lastFrameStartNs = 0L
 
     // Offscreen FBOs
     private val liveFbo = GlTextureFbo()
@@ -173,6 +182,8 @@ class GestureFxRenderer(
     private var fluidEnabled: Boolean = false
     private var datamoshEnabled: Boolean = false
     private var energyFxMode: EnergyFxMode = EnergyFxMode.OFF
+    private var airDrawEnabled: Boolean = false
+    private var holoShape: HoloShape = HoloShape.OFF
     private var mirrorX: Boolean = true
     private var cameraWidth: Int = 1280
     private var cameraHeight: Int = 720
@@ -426,6 +437,22 @@ class GestureFxRenderer(
         postOnGl { energyFxMode = mode }
     }
 
+    fun setAirDrawEnabled(enabled: Boolean) {
+        postOnGl { airDrawEnabled = enabled }
+    }
+
+    fun clearAirDraw() {
+        postOnGl { phase4Engine?.clearAirDraw() }
+    }
+
+    fun pushAirDrawSegment(ax: Float, ayGl: Float, bx: Float, byGl: Float) {
+        postOnGl { phase4Engine?.pushTouchSegment(ax, ayGl, bx, byGl) }
+    }
+
+    fun setHoloShape(shape: HoloShape) {
+        postOnGl { holoShape = shape }
+    }
+
     fun triggerFlash() {
         postOnGl { flashTriggerNs = System.nanoTime() }
     }
@@ -562,6 +589,7 @@ class GestureFxRenderer(
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
 
             phase3Engine = Phase3VfxEngine(appContext, quadVao).also { it.init(vert) }
+            phase4Engine = Phase4VfxEngine(appContext, quadVao).also { it.init(vert) }
 
             oesTextureId = GlUtils.createExternalOesTexture()
             surfaceTexture = SurfaceTexture(oesTextureId).apply {
@@ -595,10 +623,19 @@ class GestureFxRenderer(
         }
 
         val nowNs = System.nanoTime()
+        if (lastFrameStartNs > 0L) {
+            val frameMs = (nowNs - lastFrameStartNs) / 1_000_000f
+            val thermal = runCatching { powerManager?.currentThermalStatus ?: 0 }.getOrDefault(0)
+            governor.recordFrame(frameMs, thermal)?.let { newTier ->
+                onTierChanged(newTier)
+            }
+        }
+        lastFrameStartNs = nowNs
         val timeSec = ((nowNs - startTimeNs) / 1_000_000_000.0).toFloat()
 
-        // Ensure offscreen FBOs match capped working resolution (keeps 60fps rock-solid on all devices).
-        val workScale = (MAX_WORK_LONG_SIDE.toFloat() / maxOf(targetW, targetH)).coerceAtMost(1f)
+        // Ensure offscreen FBOs match adaptive working resolution (keeps 60fps steady under thermal load).
+        val maxSide = governor.currentTier.maxWorkLongSide
+        val workScale = (maxSide.toFloat() / maxOf(targetW, targetH)).coerceAtMost(1f)
         val workW = ((targetW * workScale).toInt() and 0x7FFFFFFE).coerceAtLeast(16)
         val workH = ((targetH * workScale).toInt() and 0x7FFFFFFE).coerceAtLeast(16)
 
@@ -689,7 +726,7 @@ class GestureFxRenderer(
         // Phase 3: Optical Flow Datamosh, Stable Fluids / Ink, Energy VFX (Lightning/Plasma/Neon Scan).
         val handSnapshot = handStateRef.get()
         val audioSnapshot = audioStateRef.get()
-        val vfxLiveTexId = phase3Engine?.applyPasses(
+        val p3TexId = phase3Engine?.applyPasses(
             inputTexId = effectiveLiveTexId,
             workW = workW,
             workH = workH,
@@ -701,6 +738,17 @@ class GestureFxRenderer(
             audio = audioSnapshot,
             passthroughPass = passthroughPass
         ) ?: effectiveLiveTexId
+
+        // Phase 4: AirDraw neon ribbons + HoloGesture 3D Fresnel objects.
+        val vfxLiveTexId = phase4Engine?.applyPasses(
+            inputTexId = p3TexId,
+            workW = workW,
+            workH = workH,
+            timeSec = timeSec,
+            airDrawEnabled = airDrawEnabled,
+            holoShape = holoShape,
+            hands = handSnapshot
+        ) ?: p3TexId
 
         // Optional Past-Time ring buffer push (only allocates/runs when Past-Time portal is selected).
         val usePastTime = portalEnabled && portalEffect == ShaderEffect.PAST_TIME && ringBufferSupported
@@ -1157,6 +1205,8 @@ class GestureFxRenderer(
         ringBuffer.release()
         phase3Engine?.release()
         phase3Engine = null
+        phase4Engine?.release()
+        phase4Engine = null
 
         shaderPasses.values.forEach { it.release() }
         shaderPasses.clear()

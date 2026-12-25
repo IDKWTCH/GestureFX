@@ -88,11 +88,11 @@ GestureFX/
 
 ## Quick Status
 
-- **Current Stage:** Android `Phase 0` – `Phase 3` implemented & compiling (`22` GLSL shaders + `MediaPipe Hand/Gesture` + `Image Segmenter` + `Stable Fluids` + `Optical Flow Datamosh` + `Energy VFX` + `Audio-Reactive Cymatics` + hardware MP4+audio recorder)
+- **Current Stage:** Android `Phase 0` – `Phase 4` implemented & compiling (`25` GLSL shaders + `MediaPipe Hand/Gesture` + `Image Segmenter` + `Stable Fluids` + `Optical Flow Datamosh` + `Energy VFX` + `Audio-Reactive Cymatics` + `AirDraw` + `HoloGesture` 3D + JSON presets + adaptive thermal governor + `MobileSAM2` contract & `iOS` parity blueprint)
 - **Build & Test (Android):**
   ```bash
   cd android
   ./download_models.sh              # downloads gitignored gesture_recognizer.task & selfie_segmenter.tflite
   ./gradlew testDebugUnitTest assembleDebug
   ```
-- **Next Concrete Milestone:** Physical Android 10+ device validation (60fps telemetry, thermal throttling, gesture calibration, audio-video sync), then **Phase 4** (`MobileSAM2`, `HoloGesture`, `AirDraw`, JSON preset sharing, optional `Vulkan` & iOS port).
+- **Next Concrete Milestone:** Physical Android 10+ device validation (Poco X7 Pro 60fps/thermals/MP4 audio sync), optional `MobileSAM2` NDK/ONNX weights, optional `Vulkan` compute backend, and `iOS` (`Swift + Vision + Metal`) port.

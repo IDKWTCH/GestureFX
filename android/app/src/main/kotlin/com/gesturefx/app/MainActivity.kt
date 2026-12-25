@@ -86,6 +86,25 @@ class MainActivity : ComponentActivity() {
                     onResetDatamosh = viewModel::resetDatamosh,
                     onSelectEnergyFx = viewModel::selectEnergyFx,
                     onToggleAudioReactive = viewModel::toggleAudioReactive,
+                    onToggleAirDraw = viewModel::toggleAirDraw,
+                    onClearAirDraw = viewModel::clearAirDraw,
+                    onAirDrawTouchSegment = viewModel::pushAirDrawSegment,
+                    onSelectHoloShape = viewModel::selectHoloShape,
+                    onApplyPreset = viewModel::applyPreset,
+                    onSharePreset = {
+                        val json = viewModel.exportCurrentPresetJson()
+                        val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_SUBJECT, "GestureFX Preset Recipe")
+                            putExtra(android.content.Intent.EXTRA_TEXT, json)
+                        }
+                        startActivity(android.content.Intent.createChooser(shareIntent, "Share GestureFX Preset"))
+                    },
+                    onImportPreset = {
+                        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        val text = cm?.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
+                        viewModel.importPresetJson(text)
+                    },
                     onToggleRecord = viewModel::toggleRecording,
                     onSwitchCamera = viewModel::switchCamera
                 )

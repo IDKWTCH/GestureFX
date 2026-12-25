@@ -31,16 +31,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Camera
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Circle
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.Waves
@@ -75,6 +79,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.gesturefx.app.model.CloakMode
 import com.gesturefx.app.model.EnergyFxMode
 import com.gesturefx.app.model.FreezeRect
+import com.gesturefx.app.model.HoloShape
 import com.gesturefx.app.model.InteractionMode
 import com.gesturefx.app.model.PortalShape
 import com.gesturefx.app.model.SegmenterStatus
@@ -82,6 +87,7 @@ import com.gesturefx.app.model.ShaderEffect
 import com.gesturefx.app.model.StudioUiState
 import com.gesturefx.app.model.TimeWarpMode
 import com.gesturefx.app.model.TrackingStatus
+import com.gesturefx.app.presets.PresetRecipe
 import com.gesturefx.app.ui.theme.CyberCyan
 import com.gesturefx.app.ui.theme.EmeraldLive
 import com.gesturefx.app.ui.theme.GlassSurface
@@ -121,6 +127,13 @@ fun CameraHudScreen(
     onResetDatamosh: () -> Unit,
     onSelectEnergyFx: (EnergyFxMode) -> Unit,
     onToggleAudioReactive: () -> Unit,
+    onToggleAirDraw: () -> Unit,
+    onClearAirDraw: () -> Unit,
+    onAirDrawTouchSegment: (Float, Float, Float, Float) -> Unit,
+    onSelectHoloShape: (HoloShape) -> Unit,
+    onApplyPreset: (PresetRecipe) -> Unit,
+    onSharePreset: () -> Unit,
+    onImportPreset: () -> Unit,
     onToggleRecord: () -> Unit,
     onSwitchCamera: () -> Unit
 ) {
@@ -178,8 +191,8 @@ fun CameraHudScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(310.dp)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD8000000))))
+                .height(325.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xDC000000))))
         )
 
         // Freeze mode touch-drag overlay.
@@ -221,6 +234,34 @@ fun CameraHudScreen(
                                 currentRect = null
                                 onFreezeDragUpdate(null)
                             }
+                        )
+                    }
+            )
+        }
+
+        // AirDraw touch drawing overlay when active in Lab mode.
+        if (state.interactionMode == InteractionMode.LAB && state.airDrawEnabled) {
+            var prevTouch by remember { mutableStateOf<Offset?>(null) }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(viewportSize) {
+                        detectDragGestures(
+                            onDragStart = { pos -> prevTouch = pos },
+                            onDrag = { change, _ ->
+                                val p = prevTouch
+                                if (p != null && viewportSize.width > 0 && viewportSize.height > 0) {
+                                    onAirDrawTouchSegment(
+                                        (p.x / viewportSize.width).coerceIn(0f, 1f),
+                                        (1f - p.y / viewportSize.height).coerceIn(0f, 1f),
+                                        (change.position.x / viewportSize.width).coerceIn(0f, 1f),
+                                        (1f - change.position.y / viewportSize.height).coerceIn(0f, 1f)
+                                    )
+                                }
+                                prevTouch = change.position
+                            },
+                            onDragEnd = { prevTouch = null },
+                            onDragCancel = { prevTouch = null }
                         )
                     }
             )
@@ -283,6 +324,12 @@ fun CameraHudScreen(
             onResetDatamosh = onResetDatamosh,
             onSelectEnergyFx = onSelectEnergyFx,
             onToggleAudioReactive = onToggleAudioReactive,
+            onToggleAirDraw = onToggleAirDraw,
+            onClearAirDraw = onClearAirDraw,
+            onSelectHoloShape = onSelectHoloShape,
+            onApplyPreset = onApplyPreset,
+            onSharePreset = onSharePreset,
+            onImportPreset = onImportPreset,
             onToggleRecord = onToggleRecord,
             onSwitchCamera = onSwitchCamera,
             modifier = Modifier
@@ -320,7 +367,7 @@ private fun TopTelemetryBar(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                text = "${state.previewFps.toInt()} FPS · ML ${state.mlFps.toInt()}Hz",
+                text = "${state.previewFps.toInt()} FPS · ML ${state.mlFps.toInt()}Hz · ${state.performanceTier.shortLabel}",
                 color = Color.White,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
@@ -417,6 +464,12 @@ private fun BottomStudioDeck(
     onResetDatamosh: () -> Unit,
     onSelectEnergyFx: (EnergyFxMode) -> Unit,
     onToggleAudioReactive: () -> Unit,
+    onToggleAirDraw: () -> Unit,
+    onClearAirDraw: () -> Unit,
+    onSelectHoloShape: (HoloShape) -> Unit,
+    onApplyPreset: (PresetRecipe) -> Unit,
+    onSharePreset: () -> Unit,
+    onImportPreset: () -> Unit,
     onToggleRecord: () -> Unit,
     onSwitchCamera: () -> Unit,
     modifier: Modifier = Modifier
@@ -424,7 +477,7 @@ private fun BottomStudioDeck(
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(9.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         when (state.interactionMode) {
             InteractionMode.FREEZE -> {
@@ -622,6 +675,68 @@ private fun BottomStudioDeck(
                 }
             }
 
+            InteractionMode.LAB -> {
+                // HoloGesture 3D & AirDraw row
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HoloShape.entries.forEach { shape ->
+                        ShaderChip(
+                            label = if (shape == HoloShape.OFF) "Holo Off" else shape.label,
+                            selected = state.holoShape == shape,
+                            accent = SignalGold,
+                            onClick = { onSelectHoloShape(shape) }
+                        )
+                    }
+                    MiniActionPill(
+                        icon = Icons.Rounded.Brush,
+                        label = "AirDraw",
+                        active = state.airDrawEnabled,
+                        onClick = onToggleAirDraw
+                    )
+                    if (state.airDrawEnabled) {
+                        MiniActionPill(
+                            icon = Icons.Rounded.DeleteSweep,
+                            label = "Clear",
+                            active = false,
+                            onClick = onClearAirDraw
+                        )
+                    }
+                }
+                // Built-in & shareable JSON preset recipes
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items(PresetRecipe.BUILT_IN_PRESETS, key = { "preset_${it.name}" }) { recipe ->
+                        MiniActionPill(
+                            icon = Icons.Rounded.ViewInAr,
+                            label = recipe.name,
+                            active = false,
+                            onClick = { onApplyPreset(recipe) }
+                        )
+                    }
+                    item {
+                        MiniActionPill(
+                            icon = Icons.Rounded.Share,
+                            label = "Share JSON",
+                            active = true,
+                            onClick = onSharePreset
+                        )
+                    }
+                    item {
+                        MiniActionPill(
+                            icon = Icons.Rounded.Download,
+                            label = "Paste JSON",
+                            active = false,
+                            onClick = onImportPreset
+                        )
+                    }
+                }
+            }
+
             InteractionMode.PORTAL -> {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -682,27 +797,28 @@ private fun BottomStudioDeck(
             }
         }
 
-        // Studio mode tabs (Portal | Freeze | Cloak | Warp).
-        Row(
+        // Studio mode tabs (Portal | Freeze | Cloak | Warp | FX | Lab).
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
                 .background(GlassSurface)
                 .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                .padding(3.dp)
         ) {
-            InteractionMode.entries.forEach { mode ->
+            items(InteractionMode.entries, key = { it.name }) { mode ->
                 val selected = state.interactionMode == mode
                 Text(
                     text = mode.label,
                     color = if (selected) Color.Black else Color.White.copy(alpha = 0.82f),
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(if (selected) CyberCyan else Color.Transparent)
                         .clickable { onSelectMode(mode) }
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
         }
@@ -837,7 +953,7 @@ private fun PermissionGateScreen(onRequestPermissions: () -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "100% offline GPU camera VFX studio.\nCamera & microphone permissions are needed to render live hand portals, invisibility cloaks, clone trails, and record MP4 clips with audio.",
+            text = "100% offline GPU camera VFX studio.\nCamera & microphone permissions are needed to render live hand portals, invisibility cloaks, clone trails, AirDraw, holograms, and record MP4 clips with audio.",
             color = Color.White.copy(alpha = 0.75f),
             fontSize = 14.sp,
             textAlign = TextAlign.Center

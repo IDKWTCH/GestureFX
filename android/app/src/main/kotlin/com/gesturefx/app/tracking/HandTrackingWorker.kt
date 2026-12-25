@@ -74,6 +74,13 @@ class HandTrackingWorker(
     )
 
     private var currentMirror = true
+    @Volatile
+    private var recommendedStride = 2
+
+    fun setRecommendedStride(stride: Int) {
+        recommendedStride = stride.coerceIn(2, 4)
+        frameStride = maxOf(frameStride, recommendedStride)
+    }
 
     fun start() {
         executor.execute {
@@ -382,8 +389,8 @@ class HandTrackingWorker(
             lastMlFpsMs = nowMs
         }
         val inferMs = nowMs - lastInferStartMs
-        // Thermal throttle guard: step down to every 3rd frame if ML inference exceeds 36ms.
-        frameStride = if (inferMs > 36L) 3 else 2
+        // Thermal throttle guard: step down to every 3rd frame if ML inference exceeds 36ms or governor lowers tier.
+        frameStride = maxOf(recommendedStride, if (inferMs > 36L) 3 else 2)
     }
 
     private fun imageProxyToDownscaledBitmap(imageProxy: ImageProxy, mirrorX: Boolean): Bitmap {

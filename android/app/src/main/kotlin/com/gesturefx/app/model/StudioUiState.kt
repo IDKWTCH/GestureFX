@@ -30,6 +30,9 @@ data class StudioUiState(
     val datamoshEnabled: Boolean = false,
     val energyFxMode: EnergyFxMode = EnergyFxMode.OFF,
     val audioReactiveEnabled: Boolean = false,
+    val airDrawEnabled: Boolean = false,
+    val holoShape: HoloShape = HoloShape.OFF,
+    val performanceTier: PerformanceTier = PerformanceTier.HIGH,
     val gestureHintToast: String? = null,
     val lastSavedVideoInfo: String? = null,
     val errorMessage: String? = null

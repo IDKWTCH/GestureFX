@@ -26,7 +26,7 @@
 - [x] Add mic Goertzel band analyzer for **`Audio-Reactive Cymatics`** (`AudioEnergyAnalyzer`, `cymatics.frag`, unit-tested).
 
 ## Phase 4 — Experimental AI & Polish
-- [ ] Prototype **`Point-to-Mask Anything`** via `MobileSAM2` (ONNX/LiteRT C++ path).
-- [ ] Add **`HoloGesture`** 3D Fresnel objects & **`AirDraw`** ribbon trails.
-- [ ] Add shareable JSON preset recipes + adaptive thermal/RAM throttling.
-- [ ] Optional `Vulkan` compute backend + future **iOS (`Swift + Vision + Metal`)** port.
+- [ ] Wire optional native **`MobileSAM2`** ONNX/LiteRT C++ JNI bridge (`PointToMaskEngine` contract + NDK guide ready in `android/app/src/main/cpp/README_MOBILESAM2.md`).
+- [x] Add **`HoloGesture`** 3D Fresnel objects & **`AirDraw`** neon ribbon trails (`holo_gesture.frag`, `airdraw_stroke.frag`, `Phase4VfxEngine`).
+- [x] Add shareable JSON preset recipes + adaptive thermal/frame-time governor (`PresetRecipe`, `AdaptivePerformanceGovernor`, unit-tested).
+- [ ] Optional `Vulkan` compute backend + future **iOS (`Swift + Vision + Metal`)** implementation (`ios/README.md` parity map ready).
