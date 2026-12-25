@@ -53,6 +53,12 @@ enum class ShaderEffect(
         shaderAsset = "shaders/sketch.frag",
         rimColorRgb = Triple(1.0f, 0.88f, 0.52f)
     ),
+    STARGATE(
+        id = "stargate",
+        label = "Stargate",
+        shaderAsset = "shaders/stargate.frag",
+        rimColorRgb = Triple(0.28f, 0.78f, 1.0f)
+    ),
     PAST_TIME(
         id = "past_time",
         label = "Past -1.5s",

@@ -88,11 +88,11 @@ GestureFX/
 
 ## Quick Status
 
-- **Current Stage:** Android MVP implemented & compiling (`Phase 0` + `Phase 1` + `Past-Time Portal` GPU ring buffer)
+- **Current Stage:** Android `Phase 0` + `Phase 1` + `Phase 2` implemented & compiling (all GLSL shaders + `MediaPipe Hand/Gesture` + `Image Segmenter` + `Clean-Plate Invisibility` / `Predator Cloak` / `Clone Trail` / `Slit-Scan` / `Stargate`)
 - **Build & Test (Android):**
   ```bash
   cd android
-  ./download_models.sh              # downloads gitignored gesture_recognizer.task
+  ./download_models.sh              # downloads gitignored gesture_recognizer.task & selfie_segmenter.tflite
   ./gradlew testDebugUnitTest assembleDebug
   ```
-- **Next Concrete Milestone:** Test `app-debug.apk` on a physical Android 10+ device (60fps telemetry, MediaPipe hand gestures, Freeze Patch feathering, MP4+audio playback sync), then add `Image Segmenter` (`Clean-Plate Invisibility` / `Predator Cloak`) & `Clone Trail`.
+- **Next Concrete Milestone:** Test `app-debug.apk` on a physical Android 10+ device, then ship **Phase 3** (GPU `Stable Fluids`, `Lightning Hands` / `Plasma Orb` / `Neon Scan`, `Optical Flow Datamosh`, `Kaleidoscope`, and mic FFT `Audio-Reactive Cymatics`).

@@ -73,6 +73,13 @@ class MainActivity : ComponentActivity() {
                     onFreezeCommit = viewModel::commitFreezeRect,
                     onUndoFreeze = viewModel::undoFreezePatch,
                     onClearFreezes = viewModel::clearFreezePatches,
+                    onSelectCloakMode = viewModel::selectCloakMode,
+                    onCaptureCleanPlate = viewModel::captureCleanPlate,
+                    onStampClone = viewModel::stampClone,
+                    onToggleAutoClone = viewModel::toggleAutoCloneTrail,
+                    onClearClones = viewModel::clearClones,
+                    onSelectTimeWarpMode = viewModel::selectTimeWarpMode,
+                    onRestartTimeWarp = viewModel::restartTimeWarp,
                     onToggleRecord = viewModel::toggleRecording,
                     onSwitchCamera = viewModel::switchCamera
                 )

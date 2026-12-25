@@ -25,6 +25,10 @@ uniform vec4 uPreviewRect;
 // Dual-pinch shutter flash feedback (0..1).
 uniform float uFlashAlpha;
 
+// Time Warp Slit-Scan line indicator (0 = off, 1 = horizontal, 2 = vertical).
+uniform int uWarpMode;
+uniform float uScanPos;
+
 float sdRoundedBox(vec2 p, vec2 b, float r) {
     vec2 q = abs(p) - b + r;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
@@ -81,7 +85,16 @@ void main() {
         color = mix(color, vec3(1.0, 0.96, 0.72), border * 0.9);
     }
 
-    // 5. Subtle shutter / gesture-trigger flash.
+    // 5. Time Warp Slit-Scan glowing line indicator.
+    if (uWarpMode > 0 && uScanPos > 0.002 && uScanPos < 0.998) {
+        float coord = (uWarpMode == 1) ? (1.0 - vUv.y) : vUv.x;
+        float lineDist = abs(coord - uScanPos);
+        float core = exp(-lineDist * 380.0);
+        float halo = exp(-lineDist * 65.0) * 0.45;
+        color += vec3(0.05, 0.92, 1.0) * (core + halo);
+    }
+
+    // 6. Subtle shutter / gesture-trigger flash.
     if (uFlashAlpha > 0.001) {
         color = mix(color, vec3(1.0), uFlashAlpha * 0.55);
     }

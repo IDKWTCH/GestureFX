@@ -28,13 +28,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Camera
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Circle
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontFamily
@@ -63,11 +68,14 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.gesturefx.app.model.CloakMode
 import com.gesturefx.app.model.FreezeRect
 import com.gesturefx.app.model.InteractionMode
 import com.gesturefx.app.model.PortalShape
+import com.gesturefx.app.model.SegmenterStatus
 import com.gesturefx.app.model.ShaderEffect
 import com.gesturefx.app.model.StudioUiState
+import com.gesturefx.app.model.TimeWarpMode
 import com.gesturefx.app.model.TrackingStatus
 import com.gesturefx.app.ui.theme.CyberCyan
 import com.gesturefx.app.ui.theme.EmeraldLive
@@ -95,6 +103,13 @@ fun CameraHudScreen(
     onFreezeCommit: (FreezeRect) -> Unit,
     onUndoFreeze: () -> Unit,
     onClearFreezes: () -> Unit,
+    onSelectCloakMode: (CloakMode) -> Unit,
+    onCaptureCleanPlate: () -> Unit,
+    onStampClone: () -> Unit,
+    onToggleAutoClone: () -> Unit,
+    onClearClones: () -> Unit,
+    onSelectTimeWarpMode: (TimeWarpMode) -> Unit,
+    onRestartTimeWarp: () -> Unit,
     onToggleRecord: () -> Unit,
     onSwitchCamera: () -> Unit
 ) {
@@ -144,9 +159,7 @@ fun CameraHudScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(120.dp)
-                .background(
-                    Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent))
-                )
+                .background(Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent)))
         )
 
         // Bottom subtle vignette for controls.
@@ -154,13 +167,11 @@ fun CameraHudScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(270.dp)
-                .background(
-                    Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))
-                )
+                .height(310.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD8000000))))
         )
 
-        // Freeze mode robust drag tracker (commits final rect accurately on release).
+        // Freeze mode touch-drag overlay.
         if (state.interactionMode == InteractionMode.FREEZE) {
             var currentRect by remember { mutableStateOf<FreezeRect?>(null) }
             Box(
@@ -204,7 +215,6 @@ fun CameraHudScreen(
             )
         }
 
-        // Top telemetry & mode bar.
         TopTelemetryBar(
             state = state,
             modifier = Modifier
@@ -214,7 +224,6 @@ fun CameraHudScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         )
 
-        // Floating toast feedback for gestures / saved videos.
         AnimatedVisibility(
             visible = state.gestureHintToast != null,
             enter = fadeIn(),
@@ -239,7 +248,6 @@ fun CameraHudScreen(
             }
         }
 
-        // Bottom control deck.
         BottomStudioDeck(
             state = state,
             onSelectMode = onSelectMode,
@@ -251,6 +259,13 @@ fun CameraHudScreen(
             onFeatherChange = onFeatherChange,
             onUndoFreeze = onUndoFreeze,
             onClearFreezes = onClearFreezes,
+            onSelectCloakMode = onSelectCloakMode,
+            onCaptureCleanPlate = onCaptureCleanPlate,
+            onStampClone = onStampClone,
+            onToggleAutoClone = onToggleAutoClone,
+            onClearClones = onClearClones,
+            onSelectTimeWarpMode = onSelectTimeWarpMode,
+            onRestartTimeWarp = onRestartTimeWarp,
             onToggleRecord = onToggleRecord,
             onSwitchCamera = onSwitchCamera,
             modifier = Modifier
@@ -272,7 +287,6 @@ private fun TopTelemetryBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // FPS + ML cadence chip
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
@@ -297,7 +311,6 @@ private fun TopTelemetryBar(
             )
         }
 
-        // Recording timer pill or tracking status chip
         if (state.isRecording) {
             val mins = state.recordingElapsedSec / 60
             val secs = state.recordingElapsedSec % 60
@@ -325,16 +338,27 @@ private fun TopTelemetryBar(
                 )
             }
         } else {
-            val statusColor = when (state.trackingStatus) {
-                TrackingStatus.ACTIVE -> if (state.handsDetected > 0) CyberCyan else Color.White.copy(alpha = 0.78f)
-                TrackingStatus.INITIALIZING -> SignalGold
-                TrackingStatus.MODEL_MISSING, TrackingStatus.ERROR -> NeonMagenta
-            }
-            val label = when {
-                state.trackingStatus == TrackingStatus.ACTIVE && state.handsDetected > 0 ->
-                    "Hands: ${state.handsDetected}" +
-                        if (state.dominantGesture != "None") " · ${state.dominantGesture}" else ""
-                else -> state.trackingStatus.label
+            val showSegStatus = state.interactionMode == InteractionMode.CLOAK
+            val (label, statusColor) = if (showSegStatus) {
+                state.segmenterStatus.label to when (state.segmenterStatus) {
+                    SegmenterStatus.ACTIVE -> EmeraldLive
+                    SegmenterStatus.INITIALIZING -> SignalGold
+                    SegmenterStatus.IDLE -> Color.White.copy(alpha = 0.78f)
+                    SegmenterStatus.MODEL_MISSING, SegmenterStatus.ERROR -> NeonMagenta
+                }
+            } else {
+                val color = when (state.trackingStatus) {
+                    TrackingStatus.ACTIVE -> if (state.handsDetected > 0) CyberCyan else Color.White.copy(alpha = 0.78f)
+                    TrackingStatus.INITIALIZING -> SignalGold
+                    TrackingStatus.MODEL_MISSING, TrackingStatus.ERROR -> NeonMagenta
+                }
+                val text = when {
+                    state.trackingStatus == TrackingStatus.ACTIVE && state.handsDetected > 0 ->
+                        "Hands: ${state.handsDetected}" +
+                            if (state.dominantGesture != "None") " · ${state.dominantGesture}" else ""
+                    else -> state.trackingStatus.label
+                }
+                text to color
             }
             Text(
                 text = label,
@@ -363,6 +387,13 @@ private fun BottomStudioDeck(
     onFeatherChange: (Float) -> Unit,
     onUndoFreeze: () -> Unit,
     onClearFreezes: () -> Unit,
+    onSelectCloakMode: (CloakMode) -> Unit,
+    onCaptureCleanPlate: () -> Unit,
+    onStampClone: () -> Unit,
+    onToggleAutoClone: () -> Unit,
+    onClearClones: () -> Unit,
+    onSelectTimeWarpMode: (TimeWarpMode) -> Unit,
+    onRestartTimeWarp: () -> Unit,
     onToggleRecord: () -> Unit,
     onSwitchCamera: () -> Unit,
     modifier: Modifier = Modifier
@@ -370,114 +401,190 @@ private fun BottomStudioDeck(
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        // Contextual controls for Freeze Patch OR Hand Portal.
-        if (state.interactionMode == InteractionMode.FREEZE) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(GlassSurface)
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        when (state.interactionMode) {
+            InteractionMode.FREEZE -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(GlassSurface)
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Feather",
+                        color = Color.White.copy(alpha = 0.8f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Slider(
+                        value = state.freezeFeather,
+                        onValueChange = onFeatherChange,
+                        valueRange = 0.004f..0.10f,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp),
+                        colors = SliderDefaults.colors(
+                            thumbColor = CyberCyan,
+                            activeTrackColor = CyberCyan
+                        )
+                    )
+                    IconButton(
+                        onClick = onUndoFreeze,
+                        enabled = state.freezeCount > 0,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Undo,
+                            contentDescription = "Undo freeze patch",
+                            tint = if (state.freezeCount > 0) Color.White else Color.Gray
+                        )
+                    }
+                    IconButton(
+                        onClick = onClearFreezes,
+                        enabled = state.freezeCount > 0,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = "Clear freeze patches",
+                            tint = if (state.freezeCount > 0) NeonMagenta else Color.Gray
+                        )
+                    }
+                }
                 Text(
-                    text = "Feather",
-                    color = Color.White.copy(alpha = 0.8f),
+                    text = "Drag anywhere on preview to freeze a region (${state.freezeCount}/6)",
+                    color = SignalGold.copy(alpha = 0.9f),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
                 )
-                Slider(
-                    value = state.freezeFeather,
-                    onValueChange = onFeatherChange,
-                    valueRange = 0.004f..0.10f,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 8.dp),
-                    colors = SliderDefaults.colors(
-                        thumbColor = CyberCyan,
-                        activeTrackColor = CyberCyan
-                    )
-                )
-                IconButton(
-                    onClick = onUndoFreeze,
-                    enabled = state.freezeCount > 0,
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Undo,
-                        contentDescription = "Undo freeze patch",
-                        tint = if (state.freezeCount > 0) Color.White else Color.Gray
-                    )
-                }
-                IconButton(
-                    onClick = onClearFreezes,
-                    enabled = state.freezeCount > 0,
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteSweep,
-                        contentDescription = "Clear freeze patches",
-                        tint = if (state.freezeCount > 0) NeonMagenta else Color.Gray
-                    )
-                }
-            }
-            Text(
-                text = "Drag anywhere on preview to freeze a region (${state.freezeCount}/6)",
-                color = SignalGold.copy(alpha = 0.9f),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium
-            )
-        } else {
-            // Portal quick toggles row
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                MiniActionPill(
-                    icon = Icons.Rounded.Layers,
-                    label = if (state.portalEnabled) "Portal ON" else "Portal OFF",
-                    active = state.portalEnabled,
-                    onClick = onTogglePortalEnabled
-                )
-                MiniActionPill(
-                    icon = if (state.portalShape == PortalShape.CIRCLE) Icons.Rounded.Circle else Icons.Rounded.CropFree,
-                    label = state.portalShape.label,
-                    active = true,
-                    onClick = onTogglePortalShape
-                )
-                MiniActionPill(
-                    icon = Icons.Rounded.Visibility,
-                    label = "Demo Frame",
-                    active = state.previewPortalFallback,
-                    onClick = onToggleDemoPortal
-                )
             }
 
-            // Inner portal shader selector carousel (includes Past-Time ring buffer!)
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(ShaderEffect.portalEffects, key = { "portal_${it.id}" }) { effect ->
-                    ShaderChip(
-                        label = effect.label,
-                        selected = state.portalEffect == effect,
-                        accent = Color(
-                            red = effect.rimColorRgb.first,
-                            green = effect.rimColorRgb.second,
-                            blue = effect.rimColorRgb.third
-                        ),
-                        onClick = { onSelectPortalEffect(effect) }
+            InteractionMode.CLOAK -> {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CloakMode.entries.forEach { mode ->
+                        ShaderChip(
+                            label = mode.label,
+                            selected = state.cloakMode == mode,
+                            accent = when (mode) {
+                                CloakMode.OFF -> Color.White
+                                CloakMode.INVISIBLE -> CyberCyan
+                                CloakMode.PREDATOR -> EmeraldLive
+                            },
+                            onClick = { onSelectCloakMode(mode) }
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MiniActionPill(
+                        icon = Icons.Rounded.Camera,
+                        label = if (state.hasCleanPlate) "Plate ✓" else "Capture Plate",
+                        active = state.hasCleanPlate,
+                        onClick = onCaptureCleanPlate
                     )
+                    MiniActionPill(
+                        icon = Icons.Rounded.GroupAdd,
+                        label = "Clone (${state.cloneCount})",
+                        active = state.cloneCount > 0,
+                        onClick = onStampClone
+                    )
+                    MiniActionPill(
+                        icon = Icons.Rounded.Repeat,
+                        label = "Auto",
+                        active = state.autoCloneTrail,
+                        onClick = onToggleAutoClone
+                    )
+                    if (state.cloneCount > 0) {
+                        MiniActionPill(
+                            icon = Icons.Rounded.DeleteSweep,
+                            label = "Clear",
+                            active = false,
+                            onClick = onClearClones
+                        )
+                    }
+                }
+            }
+
+            InteractionMode.WARP -> {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TimeWarpMode.entries.forEach { mode ->
+                        ShaderChip(
+                            label = mode.label,
+                            selected = state.timeWarpMode == mode,
+                            accent = CyberCyan,
+                            onClick = { onSelectTimeWarpMode(mode) }
+                        )
+                    }
+                    if (state.timeWarpMode != TimeWarpMode.OFF) {
+                        MiniActionPill(
+                            icon = Icons.Rounded.Refresh,
+                            label = "Restart",
+                            active = true,
+                            onClick = onRestartTimeWarp
+                        )
+                    }
+                }
+            }
+
+            InteractionMode.PORTAL -> {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MiniActionPill(
+                        icon = Icons.Rounded.Layers,
+                        label = if (state.portalEnabled) "Portal ON" else "Portal OFF",
+                        active = state.portalEnabled,
+                        onClick = onTogglePortalEnabled
+                    )
+                    MiniActionPill(
+                        icon = if (state.portalShape == PortalShape.CIRCLE) Icons.Rounded.Circle else Icons.Rounded.CropFree,
+                        label = state.portalShape.label,
+                        active = true,
+                        onClick = onTogglePortalShape
+                    )
+                    MiniActionPill(
+                        icon = Icons.Rounded.Visibility,
+                        label = "Demo Frame",
+                        active = state.previewPortalFallback,
+                        onClick = onToggleDemoPortal
+                    )
+                }
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(ShaderEffect.portalEffects, key = { "portal_${it.id}" }) { effect ->
+                        ShaderChip(
+                            label = effect.label,
+                            selected = state.portalEffect == effect,
+                            accent = Color(
+                                red = effect.rimColorRgb.first,
+                                green = effect.rimColorRgb.second,
+                                blue = effect.rimColorRgb.third
+                            ),
+                            onClick = { onSelectPortalEffect(effect) }
+                        )
+                    }
                 }
             }
         }
 
-        // Full-frame background shader carousel
+        // Full-frame background shader carousel.
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -492,39 +599,41 @@ private fun BottomStudioDeck(
             }
         }
 
-        // Bottom primary action row: Mode switch | Record Shutter | Flip camera
+        // Studio mode tabs (Portal | Freeze | Cloak | Warp).
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(GlassSurface)
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            InteractionMode.entries.forEach { mode ->
+                val selected = state.interactionMode == mode
+                Text(
+                    text = mode.label,
+                    color = if (selected) Color.Black else Color.White.copy(alpha = 0.82f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (selected) CyberCyan else Color.Transparent)
+                        .clickable { onSelectMode(mode) }
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        }
+
+        // Primary action row: Record Shutter | Flip Camera.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = 36.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Interaction Mode switcher (Portal <-> Freeze)
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(GlassSurface)
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
-                    .padding(3.dp)
-            ) {
-                InteractionMode.entries.forEach { mode ->
-                    val selected = state.interactionMode == mode
-                    Text(
-                        text = mode.label,
-                        color = if (selected) Color.Black else Color.White.copy(alpha = 0.8f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (selected) CyberCyan else Color.Transparent)
-                            .clickable { onSelectMode(mode) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
-                }
-            }
+            Spacer(Modifier.size(50.dp))
 
-            // Record shutter button
             Box(
                 modifier = Modifier
                     .size(72.dp)
@@ -541,7 +650,6 @@ private fun BottomStudioDeck(
                 )
             }
 
-            // Flip camera button
             IconButton(
                 onClick = onSwitchCamera,
                 modifier = Modifier
@@ -587,7 +695,7 @@ private fun ShaderChip(
 
 @Composable
 private fun MiniActionPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     active: Boolean,
     onClick: () -> Unit
@@ -646,7 +754,7 @@ private fun PermissionGateScreen(onRequestPermissions: () -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "100% offline GPU camera VFX studio.\nCamera & microphone permissions are needed to render live hand portals, freeze patches, and record MP4 clips with audio.",
+            text = "100% offline GPU camera VFX studio.\nCamera & microphone permissions are needed to render live hand portals, invisibility cloaks, clone trails, and record MP4 clips with audio.",
             color = Color.White.copy(alpha = 0.75f),
             fontSize = 14.sp,
             textAlign = TextAlign.Center

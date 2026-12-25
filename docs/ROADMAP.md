@@ -15,9 +15,9 @@
 
 ## Phase 2 — Time Tricks & Invisibility Cloak
 - [x] Add lazy RAM-tier-aware GPU **`frameRingBuffer`** powering **`Past-Time Portal`** (~1.5s past window).
-- [ ] Integrate `MediaPipe Image Segmenter` for **`Clean-Plate Invisibility`** & **`Predator Refractive Cloak`**.
-- [ ] Ship **`Freeze-Frame Clone Trail`** (gesture/timer stamps segmented clones).
-- [ ] Ship **`Slit-Scan` / `Time Warp` / `Stargate Tunnel`** shader.
+- [x] Integrate `MediaPipe Image Segmenter` for **`Clean-Plate Invisibility`** & **`Predator Refractive Cloak`** (needs physical-device testing).
+- [x] Ship **`Freeze-Frame Clone Trail`** (manual stamp + 0.9s auto trail, live person composited in front of frozen clones).
+- [x] Ship **`Slit-Scan` / `Time Warp` / `Stargate Tunnel`** shader (`H-Scan` / `V-Scan` + radial wormhole shader).
 
 ## Phase 3 — Physics, Energy VFX & Audio Reactivity
 - [ ] Ship **`Stable Fluids / Ink`** ping-pong FBO Navier–Stokes simulation driven by fingertips.

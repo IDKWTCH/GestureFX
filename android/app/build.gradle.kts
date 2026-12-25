@@ -99,7 +99,9 @@ tasks.register("downloadModels") {
     val modelsDir = file("src/main/assets/models")
     val modelFiles = mapOf(
         "gesture_recognizer.task" to
-            "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/latest/gesture_recognizer.task"
+            "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/latest/gesture_recognizer.task",
+        "selfie_segmenter.tflite" to
+            "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite"
     )
 
     outputs.dir(modelsDir)

@@ -20,6 +20,12 @@ data class StudioUiState(
     val dominantGesture: String = "None",
     val trackingStatus: TrackingStatus = TrackingStatus.INITIALIZING,
     val ringBufferEnabled: Boolean = false,
+    val cloakMode: CloakMode = CloakMode.OFF,
+    val hasCleanPlate: Boolean = false,
+    val cloneCount: Int = 0,
+    val autoCloneTrail: Boolean = false,
+    val segmenterStatus: SegmenterStatus = SegmenterStatus.IDLE,
+    val timeWarpMode: TimeWarpMode = TimeWarpMode.OFF,
     val gestureHintToast: String? = null,
     val lastSavedVideoInfo: String? = null,
     val errorMessage: String? = null

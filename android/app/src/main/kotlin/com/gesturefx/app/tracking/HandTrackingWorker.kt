@@ -88,6 +88,32 @@ class HandTrackingWorker(
     }
 
     /**
+     * Processes a pre-converted upright downscaled [Bitmap] (shared safely with other ML workers).
+     */
+    fun processBitmap(bitmap: Bitmap, isFrontCamera: Boolean) {
+        currentMirror = isFrontCamera
+        val hasModel = (gestureRecognizer != null || handLandmarker != null)
+        if (released.get() || !hasModel) return
+
+        frameCounter++
+        if (frameCounter % frameStride != 0) return
+
+        val startMs = SystemClock.elapsedRealtime()
+        try {
+            val mpImage = BitmapImageBuilder(bitmap).build()
+            lastInferStartMs = startMs
+
+            gestureRecognizer?.let { gr ->
+                gr.recognizeAsync(mpImage, startMs)
+            } ?: handLandmarker?.let { hl ->
+                hl.detectAsync(mpImage, startMs)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Bitmap inference skipped: ${t.message}")
+        }
+    }
+
+    /**
      * Called by CameraX ImageAnalysis (STRATEGY_KEEP_ONLY_LATEST).
      * Always closes [imageProxy] cleanly even when skipping frames.
      */

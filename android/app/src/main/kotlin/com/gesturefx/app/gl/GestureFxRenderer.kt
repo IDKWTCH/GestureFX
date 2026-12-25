@@ -13,17 +13,22 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import com.gesturefx.app.model.CloakMode
 import com.gesturefx.app.model.FreezeRect
 import com.gesturefx.app.model.HandTrackingState
+import com.gesturefx.app.model.PersonMaskFrame
 import com.gesturefx.app.model.PortalBounds
 import com.gesturefx.app.model.PortalShape
 import com.gesturefx.app.model.ShaderEffect
+import com.gesturefx.app.model.TimeWarpMode
+import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 /**
  * Dedicated OpenGL ES 3.0 render thread keeping camera frames on-GPU end-to-end:
  * CameraX SurfaceTexture (OES) -> liveFbo (RGBA8 upright/mirrored/cropped)
+ *   -> Phase 2 Cloak / Clone Trail / Slit-Scan Time Warp
  *   -> optional FrameRingBuffer (Past-Time Portal)
  *   -> optional Outer & Inner ShaderPasses
  *   -> persistent Freeze Patch composite
@@ -32,8 +37,9 @@ import kotlin.math.abs
 class GestureFxRenderer(
     context: Context,
     private val handStateRef: AtomicReference<HandTrackingState>,
+    private val maskStateRef: AtomicReference<PersonMaskFrame?>,
     private val onSurfaceTextureReady: (SurfaceTexture) -> Unit,
-    private val onStatsUpdate: (fps: Float, freezeCount: Int, ringBufferActive: Boolean) -> Unit,
+    private val onStatsUpdate: (fps: Float, freezeCount: Int, ringBufferActive: Boolean, hasCleanPlate: Boolean, cloneCount: Int) -> Unit,
     private val onRendererError: (String) -> Unit
 ) {
     private val appContext = context.applicationContext
@@ -52,6 +58,11 @@ class GestureFxRenderer(
     private var quadVao = 0
     private var quadVbo = 0
     private var oesTextureId = 0
+    private var maskTextureId = 0
+    private var maskTexWidth = 0
+    private var maskTexHeight = 0
+    private var lastUploadedMaskTs = -1L
+    private var maskByteBuffer: ByteBuffer? = null
     private var surfaceTexture: SurfaceTexture? = null
     private val texMatrix = FloatArray(16)
 
@@ -76,6 +87,8 @@ class GestureFxRenderer(
     private var compPreviewActiveLoc = -1
     private var compPreviewRectLoc = -1
     private var compFlashAlphaLoc = -1
+    private var compWarpModeLoc = -1
+    private var compScanPosLoc = -1
 
     private var freezeStampProgram = 0
     private var fsPatchTexLoc = -1
@@ -83,11 +96,38 @@ class GestureFxRenderer(
     private var fsFeatherLoc = -1
     private var fsResLoc = -1
 
+    private var cloneStampProgram = 0
+    private var csLiveTexLoc = -1
+    private var csMaskTexLoc = -1
+
+    private var cloakCompositeProgram = 0
+    private var ccLiveTexLoc = -1
+    private var ccCleanPlateLoc = -1
+    private var ccMaskTexLoc = -1
+    private var ccCloneTexLoc = -1
+    private var ccCloakModeLoc = -1
+    private var ccHasCleanPlateLoc = -1
+    private var ccHasClonesLoc = -1
+    private var ccTimeLoc = -1
+    private var ccResLoc = -1
+
+    private var slitScanProgram = 0
+    private var ssLiveTexLoc = -1
+    private var ssPrevAccumLoc = -1
+    private var ssWarpModeLoc = -1
+    private var ssScanPosLoc = -1
+
     private val shaderPasses = mutableMapOf<ShaderEffect, ShaderPass>()
     private lateinit var passthroughPass: ShaderPass
 
     // Offscreen FBOs
     private val liveFbo = GlTextureFbo()
+    private val sceneFbo = GlTextureFbo()
+    private val cleanPlateFbo = GlTextureFbo()
+    private val cloneCompositeFbo = GlTextureFbo()
+    private val slitFboA = GlTextureFbo()
+    private val slitFboB = GlTextureFbo()
+    private var slitPingPong = false
     private val outerFbo = GlTextureFbo()
     private val innerFbo = GlTextureFbo()
     private val freezeCompositeFbo = GlTextureFbo()
@@ -114,6 +154,17 @@ class GestureFxRenderer(
     private var freezeFeather: Float = 0.03f
     private var dragPreviewRect: FreezeRect? = null
     private var pendingFreezeRect: FreezeRect? = null
+    private var cloakMode: CloakMode = CloakMode.OFF
+    private var hasCleanPlate: Boolean = false
+    private var pendingCleanPlateCapture: Boolean = false
+    private var cloneCount: Int = 0
+    private var pendingCloneStamp: Boolean = false
+    private var pendingCloneClear: Boolean = false
+    private var autoCloneTrail: Boolean = false
+    private var lastAutoCloneMs: Long = 0L
+    private var timeWarpMode: TimeWarpMode = TimeWarpMode.OFF
+    private var timeWarpStartMs: Long = 0L
+    private var timeWarpClearPending: Boolean = false
     private var mirrorX: Boolean = true
     private var cameraWidth: Int = 1280
     private var cameraHeight: Int = 720
@@ -300,6 +351,50 @@ class GestureFxRenderer(
         }
     }
 
+    fun setCloakMode(mode: CloakMode) {
+        postOnGl { cloakMode = mode }
+    }
+
+    fun captureCleanPlate() {
+        postOnGl { pendingCleanPlateCapture = true }
+    }
+
+    fun stampClone() {
+        postOnGl { pendingCloneStamp = true }
+    }
+
+    fun setAutoCloneTrail(enabled: Boolean) {
+        postOnGl {
+            autoCloneTrail = enabled
+            if (enabled) {
+                lastAutoCloneMs = 0L
+            }
+        }
+    }
+
+    fun clearClones() {
+        postOnGl { pendingCloneClear = true }
+    }
+
+    fun setTimeWarpMode(mode: TimeWarpMode) {
+        postOnGl {
+            timeWarpMode = mode
+            timeWarpStartMs = SystemClock.elapsedRealtime()
+            timeWarpClearPending = true
+            slitPingPong = false
+        }
+    }
+
+    fun restartTimeWarp() {
+        postOnGl {
+            if (timeWarpMode != TimeWarpMode.OFF) {
+                timeWarpStartMs = SystemClock.elapsedRealtime()
+                timeWarpClearPending = true
+                slitPingPong = false
+            }
+        }
+    }
+
     fun triggerFlash() {
         postOnGl { flashTriggerNs = System.nanoTime() }
     }
@@ -363,6 +458,8 @@ class GestureFxRenderer(
             compPreviewActiveLoc = GLES30.glGetUniformLocation(compositorProgram, "uPreviewActive")
             compPreviewRectLoc = GLES30.glGetUniformLocation(compositorProgram, "uPreviewRect")
             compFlashAlphaLoc = GLES30.glGetUniformLocation(compositorProgram, "uFlashAlpha")
+            compWarpModeLoc = GLES30.glGetUniformLocation(compositorProgram, "uWarpMode")
+            compScanPosLoc = GLES30.glGetUniformLocation(compositorProgram, "uScanPos")
 
             freezeStampProgram = GlUtils.createProgram(
                 vert,
@@ -374,6 +471,39 @@ class GestureFxRenderer(
             fsFeatherLoc = GLES30.glGetUniformLocation(freezeStampProgram, "uFeather")
             fsResLoc = GLES30.glGetUniformLocation(freezeStampProgram, "uResolution")
 
+            cloneStampProgram = GlUtils.createProgram(
+                vert,
+                GlUtils.loadAssetText(appContext, "shaders/clone_stamp.frag"),
+                "clone_stamp"
+            )
+            csLiveTexLoc = GLES30.glGetUniformLocation(cloneStampProgram, "uLiveTex")
+            csMaskTexLoc = GLES30.glGetUniformLocation(cloneStampProgram, "uMaskTex")
+
+            cloakCompositeProgram = GlUtils.createProgram(
+                vert,
+                GlUtils.loadAssetText(appContext, "shaders/cloak_composite.frag"),
+                "cloak_composite"
+            )
+            ccLiveTexLoc = GLES30.glGetUniformLocation(cloakCompositeProgram, "uLiveTex")
+            ccCleanPlateLoc = GLES30.glGetUniformLocation(cloakCompositeProgram, "uCleanPlateTex")
+            ccMaskTexLoc = GLES30.glGetUniformLocation(cloakCompositeProgram, "uMaskTex")
+            ccCloneTexLoc = GLES30.glGetUniformLocation(cloakCompositeProgram, "uCloneTex")
+            ccCloakModeLoc = GLES30.glGetUniformLocation(cloakCompositeProgram, "uCloakMode")
+            ccHasCleanPlateLoc = GLES30.glGetUniformLocation(cloakCompositeProgram, "uHasCleanPlate")
+            ccHasClonesLoc = GLES30.glGetUniformLocation(cloakCompositeProgram, "uHasClones")
+            ccTimeLoc = GLES30.glGetUniformLocation(cloakCompositeProgram, "uTime")
+            ccResLoc = GLES30.glGetUniformLocation(cloakCompositeProgram, "uResolution")
+
+            slitScanProgram = GlUtils.createProgram(
+                vert,
+                GlUtils.loadAssetText(appContext, "shaders/slit_scan.frag"),
+                "slit_scan"
+            )
+            ssLiveTexLoc = GLES30.glGetUniformLocation(slitScanProgram, "uLiveTex")
+            ssPrevAccumLoc = GLES30.glGetUniformLocation(slitScanProgram, "uPrevAccumTex")
+            ssWarpModeLoc = GLES30.glGetUniformLocation(slitScanProgram, "uWarpMode")
+            ssScanPosLoc = GLES30.glGetUniformLocation(slitScanProgram, "uScanPos")
+
             // Compile all single-pass GLSL shaders once at startup.
             ShaderEffect.entries.forEach { effect ->
                 val asset = effect.shaderAsset ?: return@forEach
@@ -384,6 +514,21 @@ class GestureFxRenderer(
                     passthroughPass = pass
                 }
             }
+
+            // Allocate R8 texture for MediaPipe person segmentation mask.
+            val maskIds = IntArray(1)
+            GLES30.glGenTextures(1, maskIds, 0)
+            maskTextureId = maskIds[0]
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTextureId)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexImage2D(
+                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, 1, 1, 0,
+                GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, ByteBuffer.allocateDirect(1)
+            )
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
 
             oesTextureId = GlUtils.createExternalOesTexture()
             surfaceTexture = SurfaceTexture(oesTextureId).apply {
@@ -431,15 +576,87 @@ class GestureFxRenderer(
         freezeCompositeFbo.ensureSize(workW, workH)
         if (sizeChanged) {
             freezeCompositeDirty = true
+            hasCleanPlate = false
+            cloneCount = 0
+            timeWarpClearPending = true
         }
 
         // Pass 0: External OES camera frame -> upright, mirrored, center-cropped RGBA8 liveFbo.
         renderOesToLiveFbo(workW, workH)
 
+        val nowMs = SystemClock.elapsedRealtime()
+
+        // Phase 2a: Upload latest R8 segmentation mask only when actively needed.
+        val needCloakOrClones = cloakMode != CloakMode.OFF || autoCloneTrail || pendingCloneStamp || cloneCount > 0
+        if (needCloakOrClones) {
+            uploadMaskIfUpdated()
+        }
+
+        if (pendingCleanPlateCapture) {
+            pendingCleanPlateCapture = false
+            cleanPlateFbo.ensureSize(workW, workH)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, cleanPlateFbo.fboId)
+            GLES30.glViewport(0, 0, workW, workH)
+            passthroughPass.render(liveFbo.textureId, workW, workH, timeSec)
+            hasCleanPlate = true
+            emitStats(force = true)
+        }
+
+        if (pendingCloneClear) {
+            pendingCloneClear = false
+            cloneCount = 0
+            if (cloneCompositeFbo.fboId != 0) {
+                cloneCompositeFbo.bindAndClear(0f, 0f, 0f, 0f)
+            }
+            emitStats(force = true)
+        }
+
+        val autoCloneDue = autoCloneTrail && lastUploadedMaskTs > 0L && (nowMs - lastAutoCloneMs) >= AUTO_CLONE_INTERVAL_MS
+        if (pendingCloneStamp || autoCloneDue) {
+            pendingCloneStamp = false
+            lastAutoCloneMs = nowMs
+            stampCloneIntoFbo(workW, workH)
+        }
+
+        // Phase 2b: Clean-Plate Invisibility / Predator Cloak / Clone Trail composite.
+        val baseSceneTexId = if (cloakMode != CloakMode.OFF || cloneCount > 0) {
+            sceneFbo.ensureSize(workW, workH)
+            cleanPlateFbo.ensureSize(workW, workH)
+            cloneCompositeFbo.ensureSize(workW, workH)
+            renderCloakComposite(workW, workH, timeSec)
+            sceneFbo.textureId
+        } else {
+            liveFbo.textureId
+        }
+
+        // Phase 2c: Slit-Scan Time Warp sweep ping-pong accumulation.
+        var scanPos = 0f
+        val effectiveLiveTexId = if (timeWarpMode != TimeWarpMode.OFF) {
+            slitFboA.ensureSize(workW, workH)
+            slitFboB.ensureSize(workW, workH)
+            if (timeWarpClearPending) {
+                timeWarpClearPending = false
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, slitFboA.fboId)
+                GLES30.glViewport(0, 0, workW, workH)
+                passthroughPass.render(baseSceneTexId, workW, workH, timeSec)
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, slitFboB.fboId)
+                GLES30.glViewport(0, 0, workW, workH)
+                passthroughPass.render(baseSceneTexId, workW, workH, timeSec)
+            }
+            scanPos = ((nowMs - timeWarpStartMs).toFloat() / TIME_WARP_DURATION_MS).coerceIn(0f, 1f)
+            val prevFbo = if (slitPingPong) slitFboB else slitFboA
+            val currFbo = if (slitPingPong) slitFboA else slitFboB
+            slitPingPong = !slitPingPong
+            renderSlitScan(baseSceneTexId, prevFbo.textureId, currFbo, scanPos)
+            currFbo.textureId
+        } else {
+            baseSceneTexId
+        }
+
         // Optional Past-Time ring buffer push (only allocates/runs when Past-Time portal is selected).
         val usePastTime = portalEnabled && portalEffect == ShaderEffect.PAST_TIME && ringBufferSupported
         if (usePastTime) {
-            ringBuffer.pushFrame(liveFbo.textureId, workW, workH, passthroughPass, timeSec)
+            ringBuffer.pushFrame(effectiveLiveTexId, workW, workH, passthroughPass, timeSec)
         }
 
         // Capture a newly requested Freeze Patch snapshot directly on the GPU.
@@ -454,21 +671,20 @@ class GestureFxRenderer(
         }
 
         // Determine active portal geometry with smooth 300ms hold on transient tracking drop.
-        val nowMs = SystemClock.elapsedRealtime()
         val (portalBounds, portalAlpha) = resolvePortalState(nowMs)
 
         // Pass 1: Active outer effect (skip copy when NORMAL).
         val outerTexId = if (activeEffect == ShaderEffect.NORMAL) {
-            liveFbo.textureId
+            effectiveLiveTexId
         } else {
             val pass = shaderPasses[activeEffect]
             if (pass != null) {
                 GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, outerFbo.fboId)
                 GLES30.glViewport(0, 0, workW, workH)
-                pass.render(liveFbo.textureId, workW, workH, timeSec)
+                pass.render(effectiveLiveTexId, workW, workH, timeSec)
                 outerFbo.textureId
             } else {
-                liveFbo.textureId
+                effectiveLiveTexId
             }
         }
 
@@ -476,19 +692,19 @@ class GestureFxRenderer(
         val innerTexId = when {
             portalAlpha <= 0.001f -> outerTexId
             portalEffect == ShaderEffect.PAST_TIME -> {
-                if (ringBufferSupported) ringBuffer.getPastTextureId(liveFbo.textureId) else liveFbo.textureId
+                if (ringBufferSupported) ringBuffer.getPastTextureId(effectiveLiveTexId) else effectiveLiveTexId
             }
             portalEffect == activeEffect -> outerTexId
-            portalEffect == ShaderEffect.NORMAL -> liveFbo.textureId
+            portalEffect == ShaderEffect.NORMAL -> effectiveLiveTexId
             else -> {
                 val pass = shaderPasses[portalEffect]
                 if (pass != null) {
                     GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, innerFbo.fboId)
                     GLES30.glViewport(0, 0, workW, workH)
-                    pass.render(liveFbo.textureId, workW, workH, timeSec)
+                    pass.render(effectiveLiveTexId, workW, workH, timeSec)
                     innerFbo.textureId
                 } else {
-                    liveFbo.textureId
+                    effectiveLiveTexId
                 }
             }
         }
@@ -515,6 +731,8 @@ class GestureFxRenderer(
                 portalBounds = portalBounds,
                 portalAlpha = portalAlpha,
                 flashAlpha = flashAlpha,
+                warpMode = timeWarpMode.id,
+                scanPos = scanPos,
                 showDragPreview = true
             )
             core.swapBuffers(previewSurface)
@@ -532,6 +750,8 @@ class GestureFxRenderer(
                 portalBounds = portalBounds,
                 portalAlpha = portalAlpha,
                 flashAlpha = 0f,
+                warpMode = timeWarpMode.id,
+                scanPos = scanPos,
                 showDragPreview = false
             )
             val frameNs = if (recordStartNs < 0L) {
@@ -650,6 +870,117 @@ class GestureFxRenderer(
         return null to 0f
     }
 
+    private fun uploadMaskIfUpdated() {
+        val frame = maskStateRef.get() ?: return
+        if (frame.timestampMs == lastUploadedMaskTs) return
+        val byteCount = frame.width * frame.height
+        if (frame.bytes.size < byteCount || byteCount <= 0) return
+
+        var buf = maskByteBuffer
+        if (buf == null || buf.capacity() < byteCount) {
+            buf = ByteBuffer.allocateDirect(byteCount)
+            maskByteBuffer = buf
+        }
+        buf.clear()
+        buf.put(frame.bytes, 0, byteCount)
+        buf.position(0)
+
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTextureId)
+        if (maskTexWidth != frame.width || maskTexHeight != frame.height) {
+            GLES30.glTexImage2D(
+                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8,
+                frame.width, frame.height, 0,
+                GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, buf
+            )
+            maskTexWidth = frame.width
+            maskTexHeight = frame.height
+        } else {
+            GLES30.glTexSubImage2D(
+                GLES30.GL_TEXTURE_2D, 0, 0, 0,
+                frame.width, frame.height,
+                GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, buf
+            )
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        lastUploadedMaskTs = frame.timestampMs
+    }
+
+    private fun stampCloneIntoFbo(workW: Int, workH: Int) {
+        if (lastUploadedMaskTs <= 0L) return
+        val wasEmpty = (cloneCount == 0 && cloneCompositeFbo.fboId == 0)
+        cloneCompositeFbo.ensureSize(workW, workH)
+        if (wasEmpty || cloneCount == 0) {
+            cloneCompositeFbo.bindAndClear(0f, 0f, 0f, 0f)
+        } else {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, cloneCompositeFbo.fboId)
+            GLES30.glViewport(0, 0, workW, workH)
+        }
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glUseProgram(cloneStampProgram)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, liveFbo.textureId)
+        GLES30.glUniform1i(csLiveTexLoc, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTextureId)
+        GLES30.glUniform1i(csMaskTexLoc, 1)
+        GLES30.glBindVertexArray(quadVao)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+        GLES30.glBindVertexArray(0)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        cloneCount = (cloneCount + 1).coerceAtMost(MAX_CLONE_STAMPS)
+        emitStats(force = true)
+    }
+
+    private fun renderCloakComposite(workW: Int, workH: Int, timeSec: Float) {
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sceneFbo.fboId)
+        GLES30.glViewport(0, 0, workW, workH)
+        GLES30.glUseProgram(cloakCompositeProgram)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, liveFbo.textureId)
+        GLES30.glUniform1i(ccLiveTexLoc, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, cleanPlateFbo.textureId)
+        GLES30.glUniform1i(ccCleanPlateLoc, 1)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTextureId)
+        GLES30.glUniform1i(ccMaskTexLoc, 2)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, cloneCompositeFbo.textureId)
+        GLES30.glUniform1i(ccCloneTexLoc, 3)
+        GLES30.glUniform1i(ccCloakModeLoc, cloakMode.id)
+        GLES30.glUniform1i(ccHasCleanPlateLoc, if (hasCleanPlate) 1 else 0)
+        GLES30.glUniform1i(ccHasClonesLoc, if (cloneCount > 0) 1 else 0)
+        GLES30.glUniform1f(ccTimeLoc, timeSec)
+        GLES30.glUniform2f(ccResLoc, workW.toFloat(), workH.toFloat())
+        GLES30.glBindVertexArray(quadVao)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+        GLES30.glBindVertexArray(0)
+    }
+
+    private fun renderSlitScan(
+        liveTexId: Int,
+        prevAccumTexId: Int,
+        targetFbo: GlTextureFbo,
+        scanPos: Float
+    ) {
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, targetFbo.fboId)
+        GLES30.glViewport(0, 0, targetFbo.width, targetFbo.height)
+        GLES30.glUseProgram(slitScanProgram)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, liveTexId)
+        GLES30.glUniform1i(ssLiveTexLoc, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, prevAccumTexId)
+        GLES30.glUniform1i(ssPrevAccumLoc, 1)
+        GLES30.glUniform1i(ssWarpModeLoc, timeWarpMode.id)
+        GLES30.glUniform1f(ssScanPosLoc, scanPos)
+        GLES30.glBindVertexArray(quadVao)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+        GLES30.glBindVertexArray(0)
+    }
+
     private fun drawCompositor(
         width: Int,
         height: Int,
@@ -659,6 +990,8 @@ class GestureFxRenderer(
         portalBounds: PortalBounds?,
         portalAlpha: Float,
         flashAlpha: Float,
+        warpMode: Int,
+        scanPos: Float,
         showDragPreview: Boolean
     ) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
@@ -712,6 +1045,8 @@ class GestureFxRenderer(
         }
 
         GLES30.glUniform1f(compFlashAlphaLoc, flashAlpha)
+        GLES30.glUniform1i(compWarpModeLoc, warpMode)
+        GLES30.glUniform1f(compScanPosLoc, scanPos)
 
         GLES30.glBindVertexArray(quadVao)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
@@ -727,7 +1062,13 @@ class GestureFxRenderer(
             }
             fpsFrames = 0
             lastFpsTimestampMs = now
-            onStatsUpdate(currentFps, freezeLayers.size, ringBuffer.isAllocated)
+            onStatsUpdate(
+                currentFps,
+                freezeLayers.size,
+                ringBuffer.isAllocated,
+                hasCleanPlate,
+                cloneCount
+            )
         }
     }
 
@@ -756,6 +1097,11 @@ class GestureFxRenderer(
         freezeLayers.forEach { it.fbo.release() }
         freezeLayers.clear()
         liveFbo.release()
+        sceneFbo.release()
+        cleanPlateFbo.release()
+        cloneCompositeFbo.release()
+        slitFboA.release()
+        slitFboB.release()
         outerFbo.release()
         innerFbo.release()
         freezeCompositeFbo.release()
@@ -767,7 +1113,11 @@ class GestureFxRenderer(
         if (oesProgram != 0) GLES30.glDeleteProgram(oesProgram)
         if (compositorProgram != 0) GLES30.glDeleteProgram(compositorProgram)
         if (freezeStampProgram != 0) GLES30.glDeleteProgram(freezeStampProgram)
+        if (cloneStampProgram != 0) GLES30.glDeleteProgram(cloneStampProgram)
+        if (cloakCompositeProgram != 0) GLES30.glDeleteProgram(cloakCompositeProgram)
+        if (slitScanProgram != 0) GLES30.glDeleteProgram(slitScanProgram)
         if (oesTextureId != 0) GLES30.glDeleteTextures(1, intArrayOf(oesTextureId), 0)
+        if (maskTextureId != 0) GLES30.glDeleteTextures(1, intArrayOf(maskTextureId), 0)
         if (quadVao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(quadVao), 0)
         if (quadVbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(quadVbo), 0)
 
@@ -792,6 +1142,9 @@ class GestureFxRenderer(
         private const val TAG = "GestureFX.Renderer"
         private const val MAX_WORK_LONG_SIDE = 1280
         private const val MAX_FREEZE_LAYERS = 6
+        private const val MAX_CLONE_STAMPS = 16
+        private const val AUTO_CLONE_INTERVAL_MS = 900L
+        private const val TIME_WARP_DURATION_MS = 5000f
         private const val PORTAL_HOLD_MS = 300L
         private val DEMO_PORTAL = PortalBounds(
             centerX = 0.5f,

@@ -1,23 +1,29 @@
 package com.gesturefx.app.ui
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.view.Surface
+import androidx.camera.core.ImageProxy
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
 import com.gesturefx.app.camera.CameraController
 import com.gesturefx.app.gl.GestureFxRenderer
+import com.gesturefx.app.model.CloakMode
 import com.gesturefx.app.model.FreezeRect
 import com.gesturefx.app.model.GestureEvent
 import com.gesturefx.app.model.HandTrackingState
 import com.gesturefx.app.model.InteractionMode
+import com.gesturefx.app.model.PersonMaskFrame
 import com.gesturefx.app.model.PortalShape
 import com.gesturefx.app.model.ShaderEffect
 import com.gesturefx.app.model.StudioUiState
-import com.gesturefx.app.model.TrackingStatus
+import com.gesturefx.app.model.TimeWarpMode
 import com.gesturefx.app.recording.VideoAudioRecorder
 import com.gesturefx.app.tracking.HandTrackingWorker
+import com.gesturefx.app.tracking.PersonSegmenterWorker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +38,7 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
     val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
 
     private val handStateRef = AtomicReference(HandTrackingState())
+    private val maskStateRef = AtomicReference<PersonMaskFrame?>(null)
     private var latestSurfaceTexture: SurfaceTexture? = null
     private var boundLifecycleOwner: LifecycleOwner? = null
     private var toastJob: Job? = null
@@ -56,19 +63,22 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
     private val renderer = GestureFxRenderer(
         context = application,
         handStateRef = handStateRef,
+        maskStateRef = maskStateRef,
         onSurfaceTextureReady = { st ->
             viewModelScope.launch {
                 latestSurfaceTexture = st
                 tryBindCamera()
             }
         },
-        onStatsUpdate = { fps, freezeCount, ringActive ->
+        onStatsUpdate = { fps, freezeCount, ringActive, hasPlate, cloneCount ->
             val handSnapshot = handStateRef.get()
             _uiState.update {
                 it.copy(
                     previewFps = fps,
                     freezeCount = freezeCount,
                     ringBufferEnabled = ringActive,
+                    hasCleanPlate = hasPlate,
+                    cloneCount = cloneCount,
                     mlFps = handSnapshot.mlFps,
                     handsDetected = handSnapshot.hands.size,
                     dominantGesture = handSnapshot.dominantGesture
@@ -91,13 +101,21 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         }
     )
 
+    private val segmenterWorker = PersonSegmenterWorker(
+        context = application,
+        maskStateRef = maskStateRef,
+        onStatusChange = { status ->
+            _uiState.update { it.copy(segmenterStatus = status) }
+        }
+    )
+
     private val cameraController = CameraController(
         context = application,
         onCameraConfigured = { w, h, rot, isFront ->
             renderer.updateCameraConfig(w, h, rot, isFront)
         },
         onAnalysisFrame = { imageProxy, isFront ->
-            handWorker.processFrame(imageProxy, isFront)
+            dispatchAnalysisFrame(imageProxy, isFront)
         },
         onError = { msg ->
             _uiState.update { it.copy(errorMessage = msg) }
@@ -145,8 +163,12 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectInteractionMode(mode: InteractionMode) {
         _uiState.update { it.copy(interactionMode = mode) }
-        if (mode == InteractionMode.PORTAL) {
+        if (mode != InteractionMode.FREEZE) {
             renderer.setDragPreviewRect(null)
+        }
+        if (mode == InteractionMode.CLOAK) {
+            segmenterWorker.enabled = true
+            segmenterWorker.ensureInitialized()
         }
     }
 
@@ -186,9 +208,7 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(previewPortalFallback = next, portalEnabled = if (next) true else it.portalEnabled) }
         if (next) renderer.setPortalEnabled(true)
         renderer.setPreviewPortalFallback(next)
-        if (next) {
-            showToast("Demo portal frame enabled")
-        }
+        if (next) showToast("Demo portal frame enabled")
     }
 
     fun setFreezeFeather(feather: Float) {
@@ -215,6 +235,58 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         showToast("Freeze patches cleared")
     }
 
+    // Phase 2 controls: Clean-Plate Invisibility, Predator Cloak, Clone Trail, Time Warp Slit-Scan.
+    fun selectCloakMode(mode: CloakMode) {
+        _uiState.update { it.copy(cloakMode = mode) }
+        syncSegmenterNeed()
+        renderer.setCloakMode(mode)
+        if (mode != CloakMode.OFF && !_uiState.value.hasCleanPlate) {
+            showToast("Step out & tap Capture Plate for best invisibility")
+        }
+    }
+
+    fun captureCleanPlate() {
+        renderer.captureCleanPlate()
+        renderer.triggerFlash()
+        _uiState.update { it.copy(hasCleanPlate = true) }
+        showToast("Clean plate captured")
+    }
+
+    fun stampClone() {
+        segmenterWorker.enabled = true
+        segmenterWorker.ensureInitialized()
+        renderer.stampClone()
+        renderer.triggerFlash()
+        showToast("Clone stamped")
+    }
+
+    fun toggleAutoCloneTrail() {
+        val next = !_uiState.value.autoCloneTrail
+        _uiState.update { it.copy(autoCloneTrail = next) }
+        syncSegmenterNeed()
+        renderer.setAutoCloneTrail(next)
+        showToast(if (next) "Auto Clone Trail ON (0.9s)" else "Auto Clone Trail OFF")
+    }
+
+    fun clearClones() {
+        renderer.clearClones()
+        syncSegmenterNeed()
+        showToast("Clones cleared")
+    }
+
+    fun selectTimeWarpMode(mode: TimeWarpMode) {
+        _uiState.update { it.copy(timeWarpMode = mode) }
+        renderer.setTimeWarpMode(mode)
+        if (mode != TimeWarpMode.OFF) {
+            showToast("Time Warp ${mode.label} started")
+        }
+    }
+
+    fun restartTimeWarp() {
+        renderer.restartTimeWarp()
+        showToast("Time Warp restarted")
+    }
+
     fun switchCamera() {
         val nextFront = !_uiState.value.isFrontCamera
         _uiState.update { it.copy(isFrontCamera = nextFront) }
@@ -232,6 +304,49 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    private fun dispatchAnalysisFrame(imageProxy: ImageProxy, isFrontCamera: Boolean) {
+        try {
+            val bitmap = imageProxyToUprightBitmap(imageProxy, isFrontCamera)
+            handWorker.processBitmap(bitmap, isFrontCamera)
+            if (segmenterWorker.enabled) {
+                segmenterWorker.processBitmap(bitmap)
+            }
+        } catch (_: Throwable) {
+            // Skip malformed frame safely without stalling CameraX analysis loop.
+        } finally {
+            imageProxy.close()
+        }
+    }
+
+    private fun imageProxyToUprightBitmap(imageProxy: ImageProxy, mirrorX: Boolean): Bitmap {
+        val raw = imageProxy.toBitmap()
+        val maxDim = 320f
+        val scale = (maxDim / maxOf(raw.width, raw.height)).coerceAtMost(1f)
+        val matrix = Matrix().apply {
+            postScale(scale, scale)
+            val rot = imageProxy.imageInfo.rotationDegrees.toFloat()
+            if (rot != 0f) postRotate(rot)
+            if (mirrorX) postScale(-1f, 1f)
+        }
+        val transformed = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+        if (transformed !== raw) {
+            raw.recycle()
+        }
+        return transformed
+    }
+
+    private fun syncSegmenterNeed() {
+        val st = _uiState.value
+        val needSeg = st.interactionMode == InteractionMode.CLOAK ||
+            st.cloakMode != CloakMode.OFF ||
+            st.autoCloneTrail ||
+            st.cloneCount > 0
+        segmenterWorker.enabled = needSeg
+        if (needSeg) {
+            segmenterWorker.ensureInitialized()
+        }
     }
 
     private fun startRecording() {
@@ -318,6 +433,7 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         }
         cameraController.release()
         handWorker.release()
+        segmenterWorker.release()
         renderer.release()
     }
 }

@@ -41,5 +41,7 @@ enum class PortalShape(val id: Float, val label: String) {
 
 enum class InteractionMode(val label: String) {
     PORTAL("Portal"),
-    FREEZE("Freeze")
+    FREEZE("Freeze"),
+    CLOAK("Cloak"),
+    WARP("Warp")
 }
