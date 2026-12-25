@@ -26,6 +26,10 @@ data class StudioUiState(
     val autoCloneTrail: Boolean = false,
     val segmenterStatus: SegmenterStatus = SegmenterStatus.IDLE,
     val timeWarpMode: TimeWarpMode = TimeWarpMode.OFF,
+    val fluidEnabled: Boolean = false,
+    val datamoshEnabled: Boolean = false,
+    val energyFxMode: EnergyFxMode = EnergyFxMode.OFF,
+    val audioReactiveEnabled: Boolean = false,
     val gestureHintToast: String? = null,
     val lastSavedVideoInfo: String? = null,
     val errorMessage: String? = null

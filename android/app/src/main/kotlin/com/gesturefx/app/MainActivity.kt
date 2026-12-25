@@ -80,6 +80,12 @@ class MainActivity : ComponentActivity() {
                     onClearClones = viewModel::clearClones,
                     onSelectTimeWarpMode = viewModel::selectTimeWarpMode,
                     onRestartTimeWarp = viewModel::restartTimeWarp,
+                    onToggleFluid = viewModel::toggleFluid,
+                    onClearFluid = viewModel::clearFluid,
+                    onToggleDatamosh = viewModel::toggleDatamosh,
+                    onResetDatamosh = viewModel::resetDatamosh,
+                    onSelectEnergyFx = viewModel::selectEnergyFx,
+                    onToggleAudioReactive = viewModel::toggleAudioReactive,
                     onToggleRecord = viewModel::toggleRecording,
                     onSwitchCamera = viewModel::switchCamera
                 )

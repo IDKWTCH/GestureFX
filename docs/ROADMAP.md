@@ -20,10 +20,10 @@
 - [x] Ship **`Slit-Scan` / `Time Warp` / `Stargate Tunnel`** shader (`H-Scan` / `V-Scan` + radial wormhole shader).
 
 ## Phase 3 — Physics, Energy VFX & Audio Reactivity
-- [ ] Ship **`Stable Fluids / Ink`** ping-pong FBO Navier–Stokes simulation driven by fingertips.
-- [ ] Ship **`Lightning Hands` / `Plasma Orb` / `Neon Scan` / `Fist Dissolve`**.
-- [ ] Ship **`Live Optical Flow Datamosh`** & **`Mirror Dimension / Kaleidoscope`**.
-- [ ] Add mic FFT analyzer for **`Audio-Reactive Cymatics`**.
+- [x] Ship **`Stable Fluids / Ink`** ping-pong FBO simulation (`128×128` RGBA8 curl-swirl velocity/dye) driven by fingertips.
+- [x] Ship **`Lightning Hands` / `Plasma Orb` / `Neon Scan` / `Fist Dissolve`** (`energy_vfx.frag`).
+- [x] Ship **`Live Optical Flow Datamosh`** & **`Mirror Dimension / Kaleidoscope`** (`datamosh.frag`, `kaleidoscope.frag`).
+- [x] Add mic Goertzel band analyzer for **`Audio-Reactive Cymatics`** (`AudioEnergyAnalyzer`, `cymatics.frag`, unit-tested).
 
 ## Phase 4 — Experimental AI & Polish
 - [ ] Prototype **`Point-to-Mask Anything`** via `MobileSAM2` (ONNX/LiteRT C++ path).

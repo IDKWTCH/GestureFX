@@ -13,7 +13,9 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import com.gesturefx.app.model.AudioReactiveState
 import com.gesturefx.app.model.CloakMode
+import com.gesturefx.app.model.EnergyFxMode
 import com.gesturefx.app.model.FreezeRect
 import com.gesturefx.app.model.HandTrackingState
 import com.gesturefx.app.model.PersonMaskFrame
@@ -29,8 +31,9 @@ import kotlin.math.abs
  * Dedicated OpenGL ES 3.0 render thread keeping camera frames on-GPU end-to-end:
  * CameraX SurfaceTexture (OES) -> liveFbo (RGBA8 upright/mirrored/cropped)
  *   -> Phase 2 Cloak / Clone Trail / Slit-Scan Time Warp
+ *   -> Phase 3 Datamosh / Stable Fluids / Energy VFX
  *   -> optional FrameRingBuffer (Past-Time Portal)
- *   -> optional Outer & Inner ShaderPasses
+ *   -> optional Outer & Inner ShaderPasses (with Audio-Reactive uniforms)
  *   -> persistent Freeze Patch composite
  *   -> Dual Output: Preview SurfaceView EGLSurface + MediaCodec encoder EGLSurface.
  */
@@ -38,6 +41,7 @@ class GestureFxRenderer(
     context: Context,
     private val handStateRef: AtomicReference<HandTrackingState>,
     private val maskStateRef: AtomicReference<PersonMaskFrame?>,
+    private val audioStateRef: AtomicReference<AudioReactiveState>,
     private val onSurfaceTextureReady: (SurfaceTexture) -> Unit,
     private val onStatsUpdate: (fps: Float, freezeCount: Int, ringBufferActive: Boolean, hasCleanPlate: Boolean, cloneCount: Int) -> Unit,
     private val onRendererError: (String) -> Unit
@@ -119,6 +123,7 @@ class GestureFxRenderer(
 
     private val shaderPasses = mutableMapOf<ShaderEffect, ShaderPass>()
     private lateinit var passthroughPass: ShaderPass
+    private var phase3Engine: Phase3VfxEngine? = null
 
     // Offscreen FBOs
     private val liveFbo = GlTextureFbo()
@@ -165,6 +170,9 @@ class GestureFxRenderer(
     private var timeWarpMode: TimeWarpMode = TimeWarpMode.OFF
     private var timeWarpStartMs: Long = 0L
     private var timeWarpClearPending: Boolean = false
+    private var fluidEnabled: Boolean = false
+    private var datamoshEnabled: Boolean = false
+    private var energyFxMode: EnergyFxMode = EnergyFxMode.OFF
     private var mirrorX: Boolean = true
     private var cameraWidth: Int = 1280
     private var cameraHeight: Int = 720
@@ -395,6 +403,29 @@ class GestureFxRenderer(
         }
     }
 
+    fun setFluidEnabled(enabled: Boolean) {
+        postOnGl { fluidEnabled = enabled }
+    }
+
+    fun clearFluid() {
+        postOnGl { phase3Engine?.clearFluid() }
+    }
+
+    fun setDatamoshEnabled(enabled: Boolean) {
+        postOnGl {
+            datamoshEnabled = enabled
+            if (!enabled) phase3Engine?.resetDatamosh()
+        }
+    }
+
+    fun resetDatamosh() {
+        postOnGl { phase3Engine?.resetDatamosh() }
+    }
+
+    fun setEnergyFxMode(mode: EnergyFxMode) {
+        postOnGl { energyFxMode = mode }
+    }
+
     fun triggerFlash() {
         postOnGl { flashTriggerNs = System.nanoTime() }
     }
@@ -530,6 +561,8 @@ class GestureFxRenderer(
             )
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
 
+            phase3Engine = Phase3VfxEngine(appContext, quadVao).also { it.init(vert) }
+
             oesTextureId = GlUtils.createExternalOesTexture()
             surfaceTexture = SurfaceTexture(oesTextureId).apply {
                 setDefaultBufferSize(cameraWidth, cameraHeight)
@@ -653,10 +686,26 @@ class GestureFxRenderer(
             baseSceneTexId
         }
 
+        // Phase 3: Optical Flow Datamosh, Stable Fluids / Ink, Energy VFX (Lightning/Plasma/Neon Scan).
+        val handSnapshot = handStateRef.get()
+        val audioSnapshot = audioStateRef.get()
+        val vfxLiveTexId = phase3Engine?.applyPasses(
+            inputTexId = effectiveLiveTexId,
+            workW = workW,
+            workH = workH,
+            timeSec = timeSec,
+            fluidEnabled = fluidEnabled,
+            datamoshEnabled = datamoshEnabled,
+            energyMode = energyFxMode,
+            hands = handSnapshot,
+            audio = audioSnapshot,
+            passthroughPass = passthroughPass
+        ) ?: effectiveLiveTexId
+
         // Optional Past-Time ring buffer push (only allocates/runs when Past-Time portal is selected).
         val usePastTime = portalEnabled && portalEffect == ShaderEffect.PAST_TIME && ringBufferSupported
         if (usePastTime) {
-            ringBuffer.pushFrame(effectiveLiveTexId, workW, workH, passthroughPass, timeSec)
+            ringBuffer.pushFrame(vfxLiveTexId, workW, workH, passthroughPass, timeSec)
         }
 
         // Capture a newly requested Freeze Patch snapshot directly on the GPU.
@@ -675,16 +724,16 @@ class GestureFxRenderer(
 
         // Pass 1: Active outer effect (skip copy when NORMAL).
         val outerTexId = if (activeEffect == ShaderEffect.NORMAL) {
-            effectiveLiveTexId
+            vfxLiveTexId
         } else {
             val pass = shaderPasses[activeEffect]
             if (pass != null) {
                 GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, outerFbo.fboId)
                 GLES30.glViewport(0, 0, workW, workH)
-                pass.render(effectiveLiveTexId, workW, workH, timeSec)
+                pass.render(vfxLiveTexId, workW, workH, timeSec, audioSnapshot.bass, audioSnapshot.beatPulse)
                 outerFbo.textureId
             } else {
-                effectiveLiveTexId
+                vfxLiveTexId
             }
         }
 
@@ -692,19 +741,19 @@ class GestureFxRenderer(
         val innerTexId = when {
             portalAlpha <= 0.001f -> outerTexId
             portalEffect == ShaderEffect.PAST_TIME -> {
-                if (ringBufferSupported) ringBuffer.getPastTextureId(effectiveLiveTexId) else effectiveLiveTexId
+                if (ringBufferSupported) ringBuffer.getPastTextureId(vfxLiveTexId) else vfxLiveTexId
             }
             portalEffect == activeEffect -> outerTexId
-            portalEffect == ShaderEffect.NORMAL -> effectiveLiveTexId
+            portalEffect == ShaderEffect.NORMAL -> vfxLiveTexId
             else -> {
                 val pass = shaderPasses[portalEffect]
                 if (pass != null) {
                     GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, innerFbo.fboId)
                     GLES30.glViewport(0, 0, workW, workH)
-                    pass.render(effectiveLiveTexId, workW, workH, timeSec)
+                    pass.render(vfxLiveTexId, workW, workH, timeSec, audioSnapshot.bass, audioSnapshot.beatPulse)
                     innerFbo.textureId
                 } else {
-                    effectiveLiveTexId
+                    vfxLiveTexId
                 }
             }
         }
@@ -1106,6 +1155,8 @@ class GestureFxRenderer(
         innerFbo.release()
         freezeCompositeFbo.release()
         ringBuffer.release()
+        phase3Engine?.release()
+        phase3Engine = null
 
         shaderPasses.values.forEach { it.release() }
         shaderPasses.clear()

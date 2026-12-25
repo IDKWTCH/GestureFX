@@ -43,5 +43,6 @@ enum class InteractionMode(val label: String) {
     PORTAL("Portal"),
     FREEZE("Freeze"),
     CLOAK("Cloak"),
-    WARP("Warp")
+    WARP("Warp"),
+    FX("FX")
 }

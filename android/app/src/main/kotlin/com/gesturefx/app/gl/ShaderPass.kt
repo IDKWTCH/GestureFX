@@ -15,12 +15,25 @@ class ShaderPass(
     private val uTextureLoc: Int = GLES30.glGetUniformLocation(program, "uTexture")
     private val uResolutionLoc: Int = GLES30.glGetUniformLocation(program, "uResolution")
     private val uTimeLoc: Int = GLES30.glGetUniformLocation(program, "uTime")
+    private val uAudioBassLoc: Int = GLES30.glGetUniformLocation(program, "uAudioBass")
+    private val uAudioBeatLoc: Int = GLES30.glGetUniformLocation(program, "uAudioBeat")
 
     override fun render(
         inputTextureId: Int,
         width: Int,
         height: Int,
         timeSec: Float
+    ) {
+        render(inputTextureId, width, height, timeSec, audioBass = 0f, audioBeat = 0f)
+    }
+
+    fun render(
+        inputTextureId: Int,
+        width: Int,
+        height: Int,
+        timeSec: Float,
+        audioBass: Float,
+        audioBeat: Float
     ) {
         if (program == 0) return
         GLES30.glUseProgram(program)
@@ -29,6 +42,8 @@ class ShaderPass(
         if (uTextureLoc >= 0) GLES30.glUniform1i(uTextureLoc, 0)
         if (uResolutionLoc >= 0) GLES30.glUniform2f(uResolutionLoc, width.toFloat(), height.toFloat())
         if (uTimeLoc >= 0) GLES30.glUniform1f(uTimeLoc, timeSec)
+        if (uAudioBassLoc >= 0) GLES30.glUniform1f(uAudioBassLoc, audioBass)
+        if (uAudioBeatLoc >= 0) GLES30.glUniform1f(uAudioBeatLoc, audioBeat)
 
         GLES30.glBindVertexArray(quadVao)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)

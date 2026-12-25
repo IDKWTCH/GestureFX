@@ -30,16 +30,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Camera
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Circle
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -69,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.gesturefx.app.model.CloakMode
+import com.gesturefx.app.model.EnergyFxMode
 import com.gesturefx.app.model.FreezeRect
 import com.gesturefx.app.model.InteractionMode
 import com.gesturefx.app.model.PortalShape
@@ -110,6 +115,12 @@ fun CameraHudScreen(
     onClearClones: () -> Unit,
     onSelectTimeWarpMode: (TimeWarpMode) -> Unit,
     onRestartTimeWarp: () -> Unit,
+    onToggleFluid: () -> Unit,
+    onClearFluid: () -> Unit,
+    onToggleDatamosh: () -> Unit,
+    onResetDatamosh: () -> Unit,
+    onSelectEnergyFx: (EnergyFxMode) -> Unit,
+    onToggleAudioReactive: () -> Unit,
     onToggleRecord: () -> Unit,
     onSwitchCamera: () -> Unit
 ) {
@@ -266,6 +277,12 @@ fun CameraHudScreen(
             onClearClones = onClearClones,
             onSelectTimeWarpMode = onSelectTimeWarpMode,
             onRestartTimeWarp = onRestartTimeWarp,
+            onToggleFluid = onToggleFluid,
+            onClearFluid = onClearFluid,
+            onToggleDatamosh = onToggleDatamosh,
+            onResetDatamosh = onResetDatamosh,
+            onSelectEnergyFx = onSelectEnergyFx,
+            onToggleAudioReactive = onToggleAudioReactive,
             onToggleRecord = onToggleRecord,
             onSwitchCamera = onSwitchCamera,
             modifier = Modifier
@@ -394,6 +411,12 @@ private fun BottomStudioDeck(
     onClearClones: () -> Unit,
     onSelectTimeWarpMode: (TimeWarpMode) -> Unit,
     onRestartTimeWarp: () -> Unit,
+    onToggleFluid: () -> Unit,
+    onClearFluid: () -> Unit,
+    onToggleDatamosh: () -> Unit,
+    onResetDatamosh: () -> Unit,
+    onSelectEnergyFx: (EnergyFxMode) -> Unit,
+    onToggleAudioReactive: () -> Unit,
     onToggleRecord: () -> Unit,
     onSwitchCamera: () -> Unit,
     modifier: Modifier = Modifier
@@ -536,6 +559,66 @@ private fun BottomStudioDeck(
                             onClick = onRestartTimeWarp
                         )
                     }
+                }
+            }
+
+            InteractionMode.FX -> {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    EnergyFxMode.entries.forEach { mode ->
+                        ShaderChip(
+                            label = mode.label,
+                            selected = state.energyFxMode == mode,
+                            accent = when (mode) {
+                                EnergyFxMode.OFF -> Color.White
+                                EnergyFxMode.LIGHTNING -> CyberCyan
+                                EnergyFxMode.PLASMA_ORB -> NeonMagenta
+                                EnergyFxMode.NEON_SCAN -> EmeraldLive
+                            },
+                            onClick = { onSelectEnergyFx(mode) }
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MiniActionPill(
+                        icon = Icons.Rounded.WaterDrop,
+                        label = "Fluids",
+                        active = state.fluidEnabled,
+                        onClick = onToggleFluid
+                    )
+                    if (state.fluidEnabled) {
+                        MiniActionPill(
+                            icon = Icons.Rounded.DeleteSweep,
+                            label = "Clear",
+                            active = false,
+                            onClick = onClearFluid
+                        )
+                    }
+                    MiniActionPill(
+                        icon = Icons.Rounded.Waves,
+                        label = "Datamosh",
+                        active = state.datamoshEnabled,
+                        onClick = onToggleDatamosh
+                    )
+                    if (state.datamoshEnabled) {
+                        MiniActionPill(
+                            icon = Icons.Rounded.Refresh,
+                            label = "Reset",
+                            active = false,
+                            onClick = onResetDatamosh
+                        )
+                    }
+                    MiniActionPill(
+                        icon = if (state.audioReactiveEnabled) Icons.Rounded.GraphicEq else Icons.Rounded.Bolt,
+                        label = "Mic FFT",
+                        active = state.audioReactiveEnabled,
+                        onClick = onToggleAudioReactive
+                    )
                 }
             }
 

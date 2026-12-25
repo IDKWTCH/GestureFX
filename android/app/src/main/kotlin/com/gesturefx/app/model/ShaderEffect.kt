@@ -59,6 +59,18 @@ enum class ShaderEffect(
         shaderAsset = "shaders/stargate.frag",
         rimColorRgb = Triple(0.28f, 0.78f, 1.0f)
     ),
+    KALEIDOSCOPE(
+        id = "kaleidoscope",
+        label = "Mirror",
+        shaderAsset = "shaders/kaleidoscope.frag",
+        rimColorRgb = Triple(1.0f, 0.78f, 0.25f)
+    ),
+    CYMATICS(
+        id = "cymatics",
+        label = "Cymatics",
+        shaderAsset = "shaders/cymatics.frag",
+        rimColorRgb = Triple(0.0f, 0.92f, 1.0f)
+    ),
     PAST_TIME(
         id = "past_time",
         label = "Past -1.5s",

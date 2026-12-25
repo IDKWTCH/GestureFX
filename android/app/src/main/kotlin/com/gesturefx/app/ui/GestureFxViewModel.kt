@@ -9,9 +9,12 @@ import androidx.camera.core.ImageProxy
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
+import com.gesturefx.app.audio.AudioEnergyAnalyzer
 import com.gesturefx.app.camera.CameraController
 import com.gesturefx.app.gl.GestureFxRenderer
+import com.gesturefx.app.model.AudioReactiveState
 import com.gesturefx.app.model.CloakMode
+import com.gesturefx.app.model.EnergyFxMode
 import com.gesturefx.app.model.FreezeRect
 import com.gesturefx.app.model.GestureEvent
 import com.gesturefx.app.model.HandTrackingState
@@ -39,6 +42,8 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val handStateRef = AtomicReference(HandTrackingState())
     private val maskStateRef = AtomicReference<PersonMaskFrame?>(null)
+    private val audioStateRef = AtomicReference(AudioReactiveState())
+    private val audioAnalyzer = AudioEnergyAnalyzer(audioStateRef)
     private var latestSurfaceTexture: SurfaceTexture? = null
     private var boundLifecycleOwner: LifecycleOwner? = null
     private var toastJob: Job? = null
@@ -64,6 +69,7 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         context = application,
         handStateRef = handStateRef,
         maskStateRef = maskStateRef,
+        audioStateRef = audioStateRef,
         onSurfaceTextureReady = { st ->
             viewModelScope.launch {
                 latestSurfaceTexture = st
@@ -287,6 +293,60 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         showToast("Time Warp restarted")
     }
 
+    // Phase 3 controls: Stable Fluids, Optical Flow Datamosh, Energy VFX, Audio-Reactive Cymatics.
+    fun toggleFluid() {
+        val next = !_uiState.value.fluidEnabled
+        _uiState.update { it.copy(fluidEnabled = next) }
+        renderer.setFluidEnabled(next)
+        showToast(if (next) "Fluids / Ink ON" else "Fluids / Ink OFF")
+    }
+
+    fun clearFluid() {
+        renderer.clearFluid()
+        showToast("Ink cleared")
+    }
+
+    fun toggleDatamosh() {
+        val next = !_uiState.value.datamoshEnabled
+        _uiState.update { it.copy(datamoshEnabled = next) }
+        renderer.setDatamoshEnabled(next)
+        showToast(if (next) "Optical Flow Datamosh ON" else "Datamosh OFF")
+    }
+
+    fun resetDatamosh() {
+        renderer.resetDatamosh()
+        showToast("Datamosh reset")
+    }
+
+    fun selectEnergyFx(mode: EnergyFxMode) {
+        _uiState.update { it.copy(energyFxMode = mode) }
+        renderer.setEnergyFxMode(mode)
+    }
+
+    fun toggleAudioReactive() {
+        val state = _uiState.value
+        val next = !state.audioReactiveEnabled
+        if (next && !state.hasAudioPermission) {
+            showToast("Grant mic permission for Audio-Reactive FX")
+            return
+        }
+        if (next && state.isRecording) {
+            showToast("Mic busy while recording video")
+            return
+        }
+        val startedOk = if (next) audioAnalyzer.start() else {
+            audioAnalyzer.stop()
+            false
+        }
+        _uiState.update { it.copy(audioReactiveEnabled = next && startedOk) }
+        if (next && startedOk) {
+            selectOuterEffect(ShaderEffect.CYMATICS)
+            showToast("Audio-Reactive Cymatics ON")
+        } else if (!next) {
+            showToast("Audio-Reactive OFF")
+        }
+    }
+
     fun switchCamera() {
         val nextFront = !_uiState.value.isFrontCamera
         _uiState.update { it.copy(isFrontCamera = nextFront) }
@@ -351,6 +411,10 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun startRecording() {
         val state = _uiState.value
+        if (state.audioReactiveEnabled) {
+            audioAnalyzer.stop()
+            _uiState.update { it.copy(audioReactiveEnabled = false) }
+        }
         val startedOk = recorder.start(
             width = 720,
             height = 1280,
@@ -427,6 +491,7 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         super.onCleared()
+        audioAnalyzer.stop()
         if (recorder.isRecording) {
             renderer.detachEncoderSurface()
             recorder.stop()

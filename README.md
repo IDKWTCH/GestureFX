@@ -88,11 +88,11 @@ GestureFX/
 
 ## Quick Status
 
-- **Current Stage:** Android `Phase 0` + `Phase 1` + `Phase 2` implemented & compiling (all GLSL shaders + `MediaPipe Hand/Gesture` + `Image Segmenter` + `Clean-Plate Invisibility` / `Predator Cloak` / `Clone Trail` / `Slit-Scan` / `Stargate`)
+- **Current Stage:** Android `Phase 0` – `Phase 3` implemented & compiling (`22` GLSL shaders + `MediaPipe Hand/Gesture` + `Image Segmenter` + `Stable Fluids` + `Optical Flow Datamosh` + `Energy VFX` + `Audio-Reactive Cymatics` + hardware MP4+audio recorder)
 - **Build & Test (Android):**
   ```bash
   cd android
   ./download_models.sh              # downloads gitignored gesture_recognizer.task & selfie_segmenter.tflite
   ./gradlew testDebugUnitTest assembleDebug
   ```
-- **Next Concrete Milestone:** Test `app-debug.apk` on a physical Android 10+ device, then ship **Phase 3** (GPU `Stable Fluids`, `Lightning Hands` / `Plasma Orb` / `Neon Scan`, `Optical Flow Datamosh`, `Kaleidoscope`, and mic FFT `Audio-Reactive Cymatics`).
+- **Next Concrete Milestone:** Physical Android 10+ device validation (60fps telemetry, thermal throttling, gesture calibration, audio-video sync), then **Phase 4** (`MobileSAM2`, `HoloGesture`, `AirDraw`, JSON preset sharing, optional `Vulkan` & iOS port).
