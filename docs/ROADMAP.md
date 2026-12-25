@@ -1,20 +1,20 @@
 # GestureFX Roadmap
 
 ## Phase 0 — Zero-Copy CameraX + GLSL Foundation
-- [ ] Scaffold Android project (`Kotlin` + `Jetpack Compose` minimal viewfinder HUD + `CameraX`).
-- [ ] Wire `GL_TEXTURE_EXTERNAL_OES` → `GLSL` shader pipeline (`IShaderPass` interface) at steady `60 fps`.
-- [ ] Wire `MediaCodec` + `MediaMuxer` + `AudioRecord` to save real MP4 video with audio.
-- [ ] Include 4 starter single-pass shaders (Normal, Thermal, Neon Edge, VHS/Glitch).
+- [x] Scaffold Android project (`Kotlin` + `Jetpack Compose` minimal viewfinder HUD + `CameraX`).
+- [x] Wire `GL_TEXTURE_EXTERNAL_OES` → `GLSL` shader pipeline (`IShaderPass` interface) targeting `60 fps` (needs physical-device FPS check).
+- [x] Wire `MediaCodec` + `MediaMuxer` + `AudioRecord` to save real MP4 video with audio (needs physical-device playback/sync check).
+- [x] Include starter single-pass shaders (Normal, Thermal, Neon Edge, VHS/Glitch, X-Ray, Matrix, Sketch).
 
 ## Phase 1 — Hand Tracking + Core Illusion MVP
-- [ ] Integrate `MediaPipe Hand Landmarker` & `Gesture Recognizer` on decoupled worker (`every 2nd frame`).
-- [ ] Implement **`One Euro Filter`**, palm-relative pinch normalization, and `Temporal Majority Voting`.
-- [ ] Ship **`Freeze Patch`** (draw/pinch region → lock texture → step behind & vanish + feather slider).
-- [ ] Ship **`Hand Portal`** (two-hand thumb/index window revealing alternate shader inside!).
-- [ ] Ship **`Dual-Pinch Scene Switch`** & **`Hands-Free Gesture Shutter`**.
+- [x] Integrate `MediaPipe Gesture Recognizer` (with `Hand Landmarker` fallback) on decoupled worker (`every 2nd frame`, adaptive stride `3` under load).
+- [x] Implement **`One Euro Filter`**, palm-relative pinch normalization, and `Temporal Majority Voting` (unit-tested on JVM).
+- [x] Ship **`Freeze Patch`** (touch-drag region → lock GPU texture stack up to 6 layers → live feather slider + undo/clear).
+- [x] Ship **`Hand Portal`** (two-hand thumb/index SDF rounded-rect/circle window revealing alternate shader inside + demo frame toggle).
+- [x] Ship **`Dual-Pinch Scene Switch`** & **`Hands-Free Gesture Shutter`** (`Victory` record/stop, `Open_Palm` freeze portal area, `Thumb_Up` clear freezes).
 
 ## Phase 2 — Time Tricks & Invisibility Cloak
-- [ ] Add GPU **`frameRingBuffer`** to power **`Past-Time Portal`** (live window looking 1–3s into the past!).
+- [x] Add lazy RAM-tier-aware GPU **`frameRingBuffer`** powering **`Past-Time Portal`** (~1.5s past window).
 - [ ] Integrate `MediaPipe Image Segmenter` for **`Clean-Plate Invisibility`** & **`Predator Refractive Cloak`**.
 - [ ] Ship **`Freeze-Frame Clone Trail`** (gesture/timer stamps segmented clones).
 - [ ] Ship **`Slit-Scan` / `Time Warp` / `Stargate Tunnel`** shader.

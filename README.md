@@ -88,5 +88,11 @@ GestureFX/
 
 ## Quick Status
 
-- **Current Stage:** Blueprint / Pre-code specification
-- **Next Concrete Milestone:** Phase 0/1 — Android `CameraX` + `GLSL` 60fps preview & recording + `MediaPipe Hand Landmarker` with `One Euro Filter` + `Freeze Patch` & `Hand Portal`.
+- **Current Stage:** Android MVP implemented & compiling (`Phase 0` + `Phase 1` + `Past-Time Portal` GPU ring buffer)
+- **Build & Test (Android):**
+  ```bash
+  cd android
+  ./download_models.sh              # downloads gitignored gesture_recognizer.task
+  ./gradlew testDebugUnitTest assembleDebug
+  ```
+- **Next Concrete Milestone:** Test `app-debug.apk` on a physical Android 10+ device (60fps telemetry, MediaPipe hand gestures, Freeze Patch feathering, MP4+audio playback sync), then add `Image Segmenter` (`Clean-Plate Invisibility` / `Predator Cloak`) & `Clone Trail`.
