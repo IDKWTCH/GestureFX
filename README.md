@@ -96,3 +96,7 @@ GestureFX/
   ./gradlew testDebugUnitTest assembleDebug
   ```
 - **Next Concrete Milestone:** Physical Android 10+ device validation (Poco X7 Pro 60fps/thermals/MP4 audio sync), optional `MobileSAM2` NDK/ONNX weights, optional `Vulkan` compute backend, and `iOS` (`Swift + Vision + Metal`) port.
+
+## Author
+
+- **Parhamgd** — GitHub: [IDKWTCH](https://github.com/IDKWTCH) · Telegram: [@imnotokyt](https://t.me/imnotokyt)

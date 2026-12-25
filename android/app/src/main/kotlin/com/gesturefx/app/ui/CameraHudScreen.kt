@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -76,6 +77,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.gesturefx.app.R
 import com.gesturefx.app.model.CloakMode
 import com.gesturefx.app.model.EnergyFxMode
 import com.gesturefx.app.model.FreezeRect
@@ -735,6 +737,12 @@ private fun BottomStudioDeck(
                         )
                     }
                 }
+                Text(
+                    text = stringResource(R.string.app_credit),
+                    color = Color.White.copy(alpha = 0.58f),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
             }
 
             InteractionMode.PORTAL -> {
@@ -965,5 +973,12 @@ private fun PermissionGateScreen(onRequestPermissions: () -> Unit) {
         ) {
             Text("Enable Camera & Mic", fontWeight = FontWeight.Bold)
         }
+        Spacer(Modifier.height(28.dp))
+        Text(
+            text = stringResource(R.string.app_credit),
+            color = Color.White.copy(alpha = 0.50f),
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace
+        )
     }
 }
