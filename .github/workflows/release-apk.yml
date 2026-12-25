@@ -1,0 +1,79 @@
+name: Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Download MediaPipe offline models
+        run: |
+          chmod +x android/download_models.sh
+          ./android/download_models.sh
+
+      - name: Run unit tests and assemble debug APK
+        working-directory: android
+        run: ./gradlew testDebugUnitTest assembleDebug
+
+      - name: Prepare release asset
+        id: asset
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          OUT_NAME="GestureFX-${TAG}-debug.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "${OUT_NAME}"
+          SHA="$(sha256sum "${OUT_NAME}" | awk '{print $1}')"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "filename=${OUT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
+          ls -lh "${OUT_NAME}"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.asset.outputs.tag }}
+          name: GestureFX ${{ steps.asset.outputs.tag }} (Debug Preview)
+          prerelease: true
+          files: ${{ steps.asset.outputs.filename }}
+          body: |
+            ## GestureFX ${{ steps.asset.outputs.tag }} — Debug Preview APK
+
+            Real-time, 100% offline Android camera VFX & hand-gesture studio (**Phases 0–4**).
+
+            - **Asset:** `${{ steps.asset.outputs.filename }}` (universal: `arm64-v8a`, `armeabi-v7a`, `x86`)
+            - **SHA-256:** `${{ steps.asset.outputs.sha256 }}`
+            - **Bundled Models (uncompressed):** `gesture_recognizer.task` (8.37 MB), `selfie_segmenter.tflite` (249 KB)
+            - **Bundled Shaders:** 25 GLSL ES 3.0 shaders
+            - **Requirements:** Android 10+ (`minSdk = 29`); enable *Install unknown apps* to sideload.
+
+            ---
+            Created by **Parhamgd** · GitHub: [IDKWTCH](https://github.com/IDKWTCH) · Telegram: [@imnotokyt](https://t.me/imnotokyt)
