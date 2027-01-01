@@ -339,13 +339,16 @@ class GestureFxRenderer(
     fun freezeCurrentPortalArea() {
         postOnGl {
             val bounds = lastPortalBounds ?: if (previewPortalFallback) DEMO_PORTAL else null
-            if (bounds != null) {
-                pendingFreezeRect = FreezeRect(
+            pendingFreezeRect = if (bounds != null) {
+                FreezeRect(
                     minX = (bounds.centerX - bounds.halfW).coerceIn(0f, 1f),
                     minY = (bounds.centerY - bounds.halfH).coerceIn(0f, 1f),
                     maxX = (bounds.centerX + bounds.halfW).coerceIn(0f, 1f),
                     maxY = (bounds.centerY + bounds.halfH).coerceIn(0f, 1f)
                 )
+            } else {
+                // Fallback center patch so hands-free palm freeze always works from afar.
+                FreezeRect(minX = 0.24f, minY = 0.28f, maxX = 0.76f, maxY = 0.72f)
             }
         }
     }

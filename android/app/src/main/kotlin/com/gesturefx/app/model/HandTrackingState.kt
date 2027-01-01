@@ -42,8 +42,11 @@ data class HandTrackingState(
 sealed interface GestureEvent {
     data object DualPinchCycleShader : GestureEvent
     data object ShutterToggleRecord : GestureEvent
-    data object OpenPalmFreezeCurrentPortal : GestureEvent
-    data object ThumbUpClearFreezes : GestureEvent
+    data object OpenPalmSmartAction : GestureEvent
+    data object ThumbUpClearActive : GestureEvent
+    data object ThumbDownUndo : GestureEvent
+    data object PointingUpCycleBgShader : GestureEvent
+    data object ILoveYouCycleMode : GestureEvent
 }
 
 enum class TrackingStatus(val label: String) {

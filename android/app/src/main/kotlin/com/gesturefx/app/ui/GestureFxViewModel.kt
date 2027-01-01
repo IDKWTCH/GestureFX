@@ -42,6 +42,10 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
     private val _uiState = MutableStateFlow(StudioUiState())
     val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
 
+    private val _handOverlayState = MutableStateFlow(HandTrackingState())
+    val handOverlayState: StateFlow<HandTrackingState> = _handOverlayState.asStateFlow()
+
+    private val prefs = application.getSharedPreferences("gesturefx_prefs", android.content.Context.MODE_PRIVATE)
     private val handStateRef = AtomicReference(HandTrackingState())
     private val maskStateRef = AtomicReference<PersonMaskFrame?>(null)
     private val audioStateRef = AtomicReference(AudioReactiveState())
@@ -50,6 +54,7 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
     private var boundLifecycleOwner: LifecycleOwner? = null
     private var toastJob: Job? = null
     private var recordTimerJob: Job? = null
+    private var overlayTickerJob: Job? = null
 
     private val recorder = VideoAudioRecorder(
         context = application,
@@ -141,6 +146,46 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         started = true
         renderer.start()
         handWorker.start()
+        if (!prefs.getBoolean("seen_guide_v1", false)) {
+            _uiState.update { it.copy(showGuideSheet = true) }
+        }
+        overlayTickerJob?.cancel()
+        overlayTickerJob = viewModelScope.launch {
+            while (true) {
+                if (_uiState.value.showHandOverlay) {
+                    _handOverlayState.value = handStateRef.get()
+                }
+                delay(40L) // ~25Hz smooth preview skeleton overlay without taxing GL thread
+            }
+        }
+    }
+
+    fun openGuide() {
+        _uiState.update { it.copy(showGuideSheet = true) }
+    }
+
+    fun dismissGuide() {
+        prefs.edit().putBoolean("seen_guide_v1", true).apply()
+        _uiState.update { it.copy(showGuideSheet = false) }
+    }
+
+    fun toggleHandOverlay() {
+        val next = !_uiState.value.showHandOverlay
+        _uiState.update { it.copy(showHandOverlay = next) }
+        if (!next) {
+            _handOverlayState.value = HandTrackingState()
+        }
+        showToast(if (next) "اسکلت دست روشن شد" else "اسکلت دست خاموش شد")
+    }
+
+    fun toggleRemoteGestures() {
+        val next = !_uiState.value.remoteGesturesEnabled
+        _uiState.update { it.copy(remoteGesturesEnabled = next) }
+        showToast(if (next) "کنترل حرکتی از راه دور روشن شد" else "کنترل حرکتی موقتاً خاموش شد")
+    }
+
+    fun dismissInlineHint() {
+        _uiState.update { it.copy(showInlineHint = false) }
     }
 
     fun updatePermissions(cameraGranted: Boolean, audioGranted: Boolean) {
@@ -451,7 +496,7 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun imageProxyToUprightBitmap(imageProxy: ImageProxy, mirrorX: Boolean): Bitmap {
         val raw = imageProxy.toBitmap()
-        val maxDim = 320f
+        val maxDim = 480f
         val scale = (maxDim / maxOf(raw.width, raw.height)).coerceAtMost(1f)
         val matrix = Matrix().apply {
             postScale(scale, scale)
@@ -516,28 +561,82 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun handleGestureEvent(event: GestureEvent) {
+        if (!_uiState.value.remoteGesturesEnabled) return
+        val state = _uiState.value
         when (event) {
             GestureEvent.DualPinchCycleShader -> {
                 val list = ShaderEffect.portalEffects
-                val idx = list.indexOf(_uiState.value.portalEffect)
+                val idx = list.indexOf(state.portalEffect)
                 val next = list[(idx + 1) % list.size]
                 selectPortalEffect(next)
                 renderer.triggerFlash()
-                showToast("Dual-Pinch -> Portal: ${next.label}")
+                showToast("🤏 پورتال: ${next.label}")
             }
             GestureEvent.ShutterToggleRecord -> {
                 toggleRecording()
-                showToast(if (_uiState.value.isRecording) "Gesture Shutter: REC" else "Gesture Shutter: STOP")
+                showToast(if (!_uiState.value.isRecording) "✌️ توقف ضبط و ذخیره" else "✌️ شروع ضبط ویدیو")
             }
-            GestureEvent.OpenPalmFreezeCurrentPortal -> {
-                renderer.freezeCurrentPortalArea()
-                renderer.triggerFlash()
-                showToast("Palm Freeze locked")
-            }
-            GestureEvent.ThumbUpClearFreezes -> {
-                if (_uiState.value.freezeCount > 0) {
-                    clearFreezePatches()
+            GestureEvent.OpenPalmSmartAction -> {
+                when (state.interactionMode) {
+                    InteractionMode.CLOAK -> {
+                        stampClone()
+                        showToast("✋ کلون ثبت شد!")
+                    }
+                    InteractionMode.WARP -> {
+                        restartTimeWarp()
+                        showToast("✋ اسکن زمان ریست شد")
+                    }
+                    else -> {
+                        renderer.freezeCurrentPortalArea()
+                        renderer.triggerFlash()
+                        showToast("✋ فریز شد!")
+                    }
                 }
+            }
+            GestureEvent.ThumbUpClearActive -> {
+                when {
+                    state.interactionMode == InteractionMode.CLOAK && state.cloneCount > 0 -> {
+                        clearClones()
+                        showToast("👍 کلون‌ها پاک شدند")
+                    }
+                    state.interactionMode == InteractionMode.LAB && state.airDrawEnabled -> {
+                        clearAirDraw()
+                        showToast("👍 نقاشی پاک شد")
+                    }
+                    state.freezeCount > 0 -> {
+                        clearFreezePatches()
+                        showToast("👍 فریزها پاک شدند")
+                    }
+                    state.datamoshEnabled -> {
+                        resetDatamosh()
+                        showToast("👍 ذوب تصویر ریست شد")
+                    }
+                }
+            }
+            GestureEvent.ThumbDownUndo -> {
+                if (state.freezeCount > 0) {
+                    undoFreezePatch()
+                    showToast("👎 آخرین فریز برگشت (Undo)")
+                } else if (state.airDrawEnabled) {
+                    clearAirDraw()
+                    showToast("👎 نقاشی پاک شد")
+                }
+            }
+            GestureEvent.PointingUpCycleBgShader -> {
+                val list = ShaderEffect.fullFrameEffects
+                val idx = list.indexOf(state.activeEffect)
+                val next = list[(idx + 1) % list.size]
+                selectOuterEffect(next)
+                renderer.triggerFlash()
+                showToast("☝️ پس‌زمینه: ${next.label}")
+            }
+            GestureEvent.ILoveYouCycleMode -> {
+                val modes = InteractionMode.entries
+                val idx = modes.indexOf(state.interactionMode)
+                val next = modes[(idx + 1) % modes.size]
+                selectInteractionMode(next)
+                renderer.triggerFlash()
+                showToast("🤘 تب: ${next.label}")
             }
         }
     }
@@ -553,13 +652,14 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         toastJob?.cancel()
         _uiState.update { it.copy(gestureHintToast = message) }
         toastJob = viewModelScope.launch {
-            delay(2200L)
+            delay(2400L)
             _uiState.update { it.copy(gestureHintToast = null) }
         }
     }
 
     override fun onCleared() {
         super.onCleared()
+        overlayTickerJob?.cancel()
         audioAnalyzer.stop()
         if (recorder.isRecording) {
             renderer.detachEncoderSurface()

@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             GestureFxTheme {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
+                val handState by viewModel.handOverlayState.collectAsStateWithLifecycle()
 
                 val permissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
 
                 CameraHudScreen(
                     state = state,
+                    handState = handState,
                     onRequestPermissions = {
                         permissionLauncher.launch(
                             arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
@@ -105,6 +107,11 @@ class MainActivity : ComponentActivity() {
                         val text = cm?.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
                         viewModel.importPresetJson(text)
                     },
+                    onOpenGuide = viewModel::openGuide,
+                    onDismissGuide = viewModel::dismissGuide,
+                    onToggleHandOverlay = viewModel::toggleHandOverlay,
+                    onToggleRemoteGestures = viewModel::toggleRemoteGestures,
+                    onDismissInlineHint = viewModel::dismissInlineHint,
                     onToggleRecord = viewModel::toggleRecording,
                     onSwitchCamera = viewModel::switchCamera
                 )

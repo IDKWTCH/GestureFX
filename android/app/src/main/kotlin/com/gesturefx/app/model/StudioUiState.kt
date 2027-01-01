@@ -33,6 +33,10 @@ data class StudioUiState(
     val airDrawEnabled: Boolean = false,
     val holoShape: HoloShape = HoloShape.OFF,
     val performanceTier: PerformanceTier = PerformanceTier.HIGH,
+    val showHandOverlay: Boolean = true,
+    val remoteGesturesEnabled: Boolean = true,
+    val showGuideSheet: Boolean = false,
+    val showInlineHint: Boolean = true,
     val gestureHintToast: String? = null,
     val lastSavedVideoInfo: String? = null,
     val errorMessage: String? = null

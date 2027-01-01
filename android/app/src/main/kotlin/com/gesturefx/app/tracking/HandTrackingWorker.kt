@@ -236,9 +236,9 @@ class HandTrackingWorker(
                 .setBaseOptions(base)
                 .setRunningMode(RunningMode.LIVE_STREAM)
                 .setNumHands(2)
-                .setMinHandDetectionConfidence(0.5f)
-                .setMinHandPresenceConfidence(0.5f)
-                .setMinTrackingConfidence(0.5f)
+                .setMinHandDetectionConfidence(0.42f)
+                .setMinHandPresenceConfidence(0.42f)
+                .setMinTrackingConfidence(0.40f)
                 .setResultListener { result, _ -> handleGestureResult(result) }
                 .setErrorListener { err -> Log.e(TAG, "GestureRecognizer error", err) }
                 .build()
@@ -258,9 +258,9 @@ class HandTrackingWorker(
                 .setBaseOptions(base)
                 .setRunningMode(RunningMode.LIVE_STREAM)
                 .setNumHands(2)
-                .setMinHandDetectionConfidence(0.5f)
-                .setMinHandPresenceConfidence(0.5f)
-                .setMinTrackingConfidence(0.5f)
+                .setMinHandDetectionConfidence(0.42f)
+                .setMinHandPresenceConfidence(0.42f)
+                .setMinTrackingConfidence(0.40f)
                 .setResultListener { result, _ -> handleHandResult(result) }
                 .setErrorListener { err -> Log.e(TAG, "HandLandmarker error", err) }
                 .build()
@@ -286,7 +286,7 @@ class HandTrackingWorker(
             val points = lmList.map { LandmarkPoint(it.x(), it.y(), it.z()) }
             val label = handednessList.getOrNull(i)?.firstOrNull()?.categoryName() ?: "Hand$i"
             val gesture = gestureList.getOrNull(i)?.firstOrNull()?.let { cat ->
-                if (cat.score() >= 0.62f) cat.categoryName() else "None"
+                if (cat.score() >= 0.55f) cat.categoryName() else "None"
             } ?: "None"
             Triple(points, label, gesture)
         }
@@ -352,7 +352,7 @@ class HandTrackingWorker(
             onGestureEvent(GestureEvent.DualPinchCycleShader)
         }
 
-        // Single-hand discrete gesture shutter triggers (smoothed with majority vote + debounce).
+        // Single-hand discrete gesture remote controls (smoothed with majority vote + cooldown debounce).
         val bestGesture = trackedHands
             .map { it.gestureLabel }
             .firstOrNull { it != "None" && it != "Unknown" } ?: "None"
@@ -360,10 +360,12 @@ class HandTrackingWorker(
         when (firedGesture) {
             "Victory" -> onGestureEvent(GestureEvent.ShutterToggleRecord)
             "Open_Palm" -> if (trackedHands.size == 1) {
-                // Only freeze when showing a single intentional palm gesture.
-                onGestureEvent(GestureEvent.OpenPalmFreezeCurrentPortal)
+                onGestureEvent(GestureEvent.OpenPalmSmartAction)
             }
-            "Thumb_Up" -> onGestureEvent(GestureEvent.ThumbUpClearFreezes)
+            "Thumb_Up" -> onGestureEvent(GestureEvent.ThumbUpClearActive)
+            "Thumb_Down" -> onGestureEvent(GestureEvent.ThumbDownUndo)
+            "Pointing_Up" -> onGestureEvent(GestureEvent.PointingUpCycleBgShader)
+            "ILoveYou" -> onGestureEvent(GestureEvent.ILoveYouCycleMode)
         }
 
         val portalBounds = GestureMetrics.computeTwoHandPortal(trackedHands)

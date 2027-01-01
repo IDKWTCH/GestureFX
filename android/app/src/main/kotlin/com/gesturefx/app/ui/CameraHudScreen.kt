@@ -40,7 +40,9 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Share
@@ -56,6 +58,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,11 +72,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -81,6 +86,7 @@ import com.gesturefx.app.R
 import com.gesturefx.app.model.CloakMode
 import com.gesturefx.app.model.EnergyFxMode
 import com.gesturefx.app.model.FreezeRect
+import com.gesturefx.app.model.HandTrackingState
 import com.gesturefx.app.model.HoloShape
 import com.gesturefx.app.model.InteractionMode
 import com.gesturefx.app.model.PortalShape
@@ -101,6 +107,7 @@ import kotlin.math.abs
 @Composable
 fun CameraHudScreen(
     state: StudioUiState,
+    handState: HandTrackingState,
     onRequestPermissions: () -> Unit,
     onSurfaceCreated: (android.view.Surface, Int, Int) -> Unit,
     onSurfaceChanged: (Int, Int) -> Unit,
@@ -136,6 +143,11 @@ fun CameraHudScreen(
     onApplyPreset: (PresetRecipe) -> Unit,
     onSharePreset: () -> Unit,
     onImportPreset: () -> Unit,
+    onOpenGuide: () -> Unit,
+    onDismissGuide: () -> Unit,
+    onToggleHandOverlay: () -> Unit,
+    onToggleRemoteGestures: () -> Unit,
+    onDismissInlineHint: () -> Unit,
     onToggleRecord: () -> Unit,
     onSwitchCamera: () -> Unit
 ) {
@@ -180,12 +192,17 @@ fun CameraHudScreen(
             }
         )
 
+        // Preview-only live hand skeleton + pinch feedback (never recorded into MP4 video).
+        if (state.showHandOverlay) {
+            HandSkeletonOverlay(handState = handState)
+        }
+
         // Top subtle vignette for HUD legibility.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(120.dp)
-                .background(Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent)))
+                .height(140.dp)
+                .background(Brush.verticalGradient(listOf(Color(0xAA000000), Color.Transparent)))
         )
 
         // Bottom subtle vignette for controls.
@@ -271,12 +288,35 @@ fun CameraHudScreen(
 
         TopTelemetryBar(
             state = state,
+            onOpenGuide = onOpenGuide,
+            onToggleHandOverlay = onToggleHandOverlay,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         )
+
+        // Short 1-line contextual Persian explanation for the currently selected tab.
+        if (state.showInlineHint && !state.isRecording && !state.showGuideSheet) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Text(
+                    text = GestureGuideTexts.modeHint(state.interactionMode),
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 54.dp, start = 14.dp, end = 14.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xA60E1420))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                        .clickable { onDismissInlineHint() }
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
 
         AnimatedVisibility(
             visible = state.gestureHintToast != null,
@@ -285,20 +325,22 @@ fun CameraHudScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 62.dp)
+                .padding(top = if (state.showInlineHint && !state.isRecording) 94.dp else 62.dp)
         ) {
             state.gestureHintToast?.let { toast ->
-                Text(
-                    text = toast,
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0xD9101622))
-                        .border(1.dp, CyberCyan.copy(alpha = 0.65f), RoundedCornerShape(50))
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Text(
+                        text = toast,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xE6101622))
+                            .border(1.dp, CyberCyan.copy(alpha = 0.72f), RoundedCornerShape(50))
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
 
@@ -340,12 +382,25 @@ fun CameraHudScreen(
                 .navigationBarsPadding()
                 .padding(bottom = 14.dp)
         )
+
+        // Full Quick Guide sheet (auto-shown once on first launch or via '?' button).
+        if (state.showGuideSheet) {
+            QuickGuideOverlay(
+                remoteGesturesEnabled = state.remoteGesturesEnabled,
+                showHandOverlay = state.showHandOverlay,
+                onToggleRemoteGestures = onToggleRemoteGestures,
+                onToggleHandOverlay = onToggleHandOverlay,
+                onDismiss = onDismissGuide
+            )
+        }
     }
 }
 
 @Composable
 private fun TopTelemetryBar(
     state: StudioUiState,
+    onOpenGuide: () -> Unit,
+    onToggleHandOverlay: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -358,7 +413,7 @@ private fun TopTelemetryBar(
                 .clip(RoundedCornerShape(50))
                 .background(GlassSurface)
                 .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 9.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -367,9 +422,9 @@ private fun TopTelemetryBar(
                     .clip(CircleShape)
                     .background(if (state.previewFps >= 45f) EmeraldLive else SignalGold)
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
             Text(
-                text = "${state.previewFps.toInt()} FPS · ML ${state.mlFps.toInt()}Hz · ${state.performanceTier.shortLabel}",
+                text = "${state.previewFps.toInt()}fps · ${state.performanceTier.shortLabel}",
                 color = Color.White,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
@@ -377,66 +432,110 @@ private fun TopTelemetryBar(
             )
         }
 
-        if (state.isRecording) {
-            val mins = state.recordingElapsedSec / 60
-            val secs = state.recordingElapsedSec % 60
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0xCC3B0A1A))
-                    .border(1.dp, NeonMagenta, RoundedCornerShape(50))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (state.isRecording) {
+                val mins = state.recordingElapsedSec / 60
+                val secs = state.recordingElapsedSec % 60
+                Row(
                     modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(NeonMagenta)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "REC %02d:%02d".format(mins, secs),
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        } else {
-            val showSegStatus = state.interactionMode == InteractionMode.CLOAK
-            val (label, statusColor) = if (showSegStatus) {
-                state.segmenterStatus.label to when (state.segmenterStatus) {
-                    SegmenterStatus.ACTIVE -> EmeraldLive
-                    SegmenterStatus.INITIALIZING -> SignalGold
-                    SegmenterStatus.IDLE -> Color.White.copy(alpha = 0.78f)
-                    SegmenterStatus.MODEL_MISSING, SegmenterStatus.ERROR -> NeonMagenta
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xCC3B0A1A))
+                        .border(1.dp, NeonMagenta, RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(NeonMagenta)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "REC %02d:%02d".format(mins, secs),
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             } else {
-                val color = when (state.trackingStatus) {
-                    TrackingStatus.ACTIVE -> if (state.handsDetected > 0) CyberCyan else Color.White.copy(alpha = 0.78f)
-                    TrackingStatus.INITIALIZING -> SignalGold
-                    TrackingStatus.MODEL_MISSING, TrackingStatus.ERROR -> NeonMagenta
+                val showSegStatus = state.interactionMode == InteractionMode.CLOAK
+                val (label, statusColor) = if (showSegStatus) {
+                    state.segmenterStatus.label to when (state.segmenterStatus) {
+                        SegmenterStatus.ACTIVE -> EmeraldLive
+                        SegmenterStatus.INITIALIZING -> SignalGold
+                        SegmenterStatus.IDLE -> Color.White.copy(alpha = 0.78f)
+                        SegmenterStatus.MODEL_MISSING, SegmenterStatus.ERROR -> NeonMagenta
+                    }
+                } else {
+                    val color = when (state.trackingStatus) {
+                        TrackingStatus.ACTIVE -> if (state.handsDetected > 0) CyberCyan else Color.White.copy(alpha = 0.78f)
+                        TrackingStatus.INITIALIZING -> SignalGold
+                        TrackingStatus.MODEL_MISSING, TrackingStatus.ERROR -> NeonMagenta
+                    }
+                    val text = when {
+                        state.trackingStatus == TrackingStatus.ACTIVE && state.handsDetected > 0 -> {
+                            val g = if (state.dominantGesture != "None") {
+                                " · ${GestureGuideTexts.gestureLabelFa(state.dominantGesture)}"
+                            } else ""
+                            "✋${state.handsDetected}$g"
+                        }
+                        else -> state.trackingStatus.label
+                    }
+                    text to color
                 }
-                val text = when {
-                    state.trackingStatus == TrackingStatus.ACTIVE && state.handsDetected > 0 ->
-                        "Hands: ${state.handsDetected}" +
-                            if (state.dominantGesture != "None") " · ${state.dominantGesture}" else ""
-                    else -> state.trackingStatus.label
-                }
-                text to color
+                Text(
+                    text = label,
+                    color = statusColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(GlassSurface)
+                        .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(50))
+                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                )
             }
-            Text(
-                text = label,
-                color = statusColor,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
+
+            IconButton(
+                onClick = onToggleHandOverlay,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(if (state.showHandOverlay) CyberCyan.copy(alpha = 0.25f) else GlassSurface)
+                    .border(
+                        1.dp,
+                        if (state.showHandOverlay) CyberCyan.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.16f),
+                        CircleShape
+                    )
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PanTool,
+                    contentDescription = "Toggle hand skeleton overlay",
+                    tint = if (state.showHandOverlay) CyberCyan else Color.White.copy(alpha = 0.75f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onOpenGuide,
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
                     .background(GlassSurface)
-                    .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(50))
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            )
+                    .border(1.dp, SignalGold.copy(alpha = 0.55f), CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                    contentDescription = "Open quick guide",
+                    tint = SignalGold,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
