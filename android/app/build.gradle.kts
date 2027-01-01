@@ -1,10 +1,34 @@
 import java.net.URI
+import java.util.Properties
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Optional local signing config via gitignored android/keystore.properties or CI environment variables.
+val keystoreProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+fun signingProp(envName: String, propName: String): String? =
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: keystoreProps.getProperty(propName)?.takeIf { it.isNotBlank() }
+
+val releaseKeystorePath = signingProp("KEYSTORE_FILE", "storeFile")
+val releaseKeystorePassword = signingProp("KEYSTORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signingProp("KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signingProp("KEY_PASSWORD", "keyPassword")
+val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
+    !releaseKeystorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank() &&
+    file(releaseKeystorePath).exists()
+val requireReleaseSigning = System.getenv("REQUIRE_RELEASE_SIGNING") == "true"
 
 android {
     namespace = "com.gesturefx.app"
@@ -24,13 +48,32 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            // Use debug keystore fallback so GitHub preview release APKs are directly sideloadable.
-            // Replace with a dedicated release keystore config before Play Store publishing.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = when {
+                hasReleaseSigning -> signingConfigs.getByName("release")
+                requireReleaseSigning -> throw GradleException(
+                    "Release signing credentials are missing. Configure GitHub Actions secrets " +
+                        "(ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, " +
+                        "ANDROID_KEY_PASSWORD) or android/keystore.properties. See docs/RELEASE_SIGNING.md."
+                )
+                else -> signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

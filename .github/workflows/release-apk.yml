@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v0.1.1)'
+        description: 'Release tag name (e.g. v0.2.0 or v1.0.0)'
         required: true
-        default: 'v0.1.1'
+        default: 'v0.2.0'
 
 permissions:
   contents: write
@@ -39,24 +39,49 @@ jobs:
         with:
           gradle-home-cache-cleanup: true
 
+      - name: Decode persistent release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          K_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          K_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_B64" || -z "$KS_PASS" || -z "$K_ALIAS" || -z "$K_PASS" ]]; then
+            echo "::error::Missing Android release signing secrets! Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD. See docs/RELEASE_SIGNING.md."
+            exit 1
+          fi
+          KS_PATH="${RUNNER_TEMP}/gesturefx-release.jks"
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > "$KS_PATH"
+          chmod 600 "$KS_PATH"
+          echo "KEYSTORE_FILE=${KS_PATH}" >> "$GITHUB_ENV"
+
       - name: Download MediaPipe offline models
         run: |
           chmod +x android/download_models.sh
           ./android/download_models.sh
 
-      - name: Run unit tests and assemble shrunk release APKs
+      - name: Run unit tests and assemble signed release APKs
         working-directory: android
+        env:
+          REQUIRE_RELEASE_SIGNING: 'true'
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew testDebugUnitTest assembleRelease
 
-      - name: Prepare split release assets
+      - name: Verify APK signatures and prepare split assets
         id: asset
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           mkdir -p dist
           ARM64="dist/GestureFX-${TAG}-arm64-v8a.apk"
           ARMV7="dist/GestureFX-${TAG}-armeabi-v7a.apk"
           cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk "${ARM64}"
           cp android/app/build/outputs/apk/release/app-armeabi-v7a-release.apk "${ARMV7}"
+          "$APKSIGNER" verify --print-certs "${ARM64}" | tee cert.txt
+          "$APKSIGNER" verify "${ARMV7}"
+          CERT_SHA="$(grep -m1 'SHA-256 digest:' cert.txt | awk '{print $NF}')"
           SHA64="$(sha256sum "${ARM64}" | awk '{print $1}')"
           SHA32="$(sha256sum "${ARMV7}" | awk '{print $1}')"
           SIZE64="$(du -h "${ARM64}" | awk '{print $1}')"
@@ -68,29 +93,36 @@ jobs:
           echo "sha32=${SHA32}" >> "$GITHUB_OUTPUT"
           echo "size64=${SIZE64}" >> "$GITHUB_OUTPUT"
           echo "size32=${SIZE32}" >> "$GITHUB_OUTPUT"
+          echo "cert_sha=${CERT_SHA}" >> "$GITHUB_OUTPUT"
           ls -lh dist/
 
-      - name: Publish GitHub Release
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/gesturefx-release.jks" cert.txt
+
+      - name: Publish official GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.asset.outputs.tag }}
-          name: GestureFX ${{ steps.asset.outputs.tag }} (Optimized Split Release)
-          prerelease: true
+          name: GestureFX ${{ steps.asset.outputs.tag }}
+          prerelease: false
+          make_latest: true
           files: |
             dist/GestureFX-${{ steps.asset.outputs.tag }}-arm64-v8a.apk
             dist/GestureFX-${{ steps.asset.outputs.tag }}-armeabi-v7a.apk
           body: |
-            ## GestureFX ${{ steps.asset.outputs.tag }} — Optimized Split Release APKs
+            ## GestureFX ${{ steps.asset.outputs.tag }}
 
-            Same full feature set (**Phases 0–4**, all 25 GLSL shaders, both offline MediaPipe models) — shrunk via **R8**, **`shrinkResources`**, **ABI splits**, and **compressed native `.so` libraries** (`.task`/`.tflite` stay uncompressed for zero-copy `mmap`).
+            Signed official release APKs (**Phases 0–4**, all 25 GLSL shaders, both offline MediaPipe models) — shrunk via **R8**, **`shrinkResources`**, **ABI splits**, and **compressed native `.so` libraries** (`.task`/`.tflite` stay uncompressed for zero-copy `mmap`).
 
             | Device ABI | APK | Size | SHA-256 |
             |---|---|---|---|
             | **`arm64-v8a`** *(modern phones, incl. Poco X7 Pro)* | `${{ steps.asset.outputs.arm64_name }}` | `${{ steps.asset.outputs.size64 }}` | `${{ steps.asset.outputs.sha64 }}` |
             | **`armeabi-v7a`** *(older 32-bit Android)* | `${{ steps.asset.outputs.armv7_name }}` | `${{ steps.asset.outputs.size32 }}` | `${{ steps.asset.outputs.sha32 }}` |
 
+            - **Signing Certificate SHA-256:** `${{ steps.asset.outputs.cert_sha }}` *(consistent across updates so newer versions install cleanly over older ones)*
             - **Requirements:** Android 10+ (`minSdk = 29`); enable *Install unknown apps* to sideload.
-            - **Note:** Signed with preview debug keystore so it installs directly; physical-device testing (incl. R8 MediaPipe runtime check) is recommended.
+            - **Upgrading from `v0.1.0` / `v0.1.1`?** Uninstall the old debug-signed preview **once** before installing your first properly signed release.
 
             ---
             Created by **Parhamgd** · GitHub: [IDKWTCH](https://github.com/IDKWTCH) · Telegram: [@imnotokyt](https://t.me/imnotokyt)
