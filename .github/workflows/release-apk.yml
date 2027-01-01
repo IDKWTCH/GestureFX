@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v0.1.0)'
+        description: 'Release tag name (e.g. v0.1.1)'
         required: true
-        default: 'v0.1.0'
+        default: 'v0.1.1'
 
 permissions:
   contents: write
@@ -44,39 +44,53 @@ jobs:
           chmod +x android/download_models.sh
           ./android/download_models.sh
 
-      - name: Run unit tests and assemble debug APK
+      - name: Run unit tests and assemble shrunk release APKs
         working-directory: android
-        run: ./gradlew testDebugUnitTest assembleDebug
+        run: ./gradlew testDebugUnitTest assembleRelease
 
-      - name: Prepare release asset
+      - name: Prepare split release assets
         id: asset
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          OUT_NAME="GestureFX-${TAG}-debug.apk"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "${OUT_NAME}"
-          SHA="$(sha256sum "${OUT_NAME}" | awk '{print $1}')"
+          mkdir -p dist
+          ARM64="dist/GestureFX-${TAG}-arm64-v8a.apk"
+          ARMV7="dist/GestureFX-${TAG}-armeabi-v7a.apk"
+          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk "${ARM64}"
+          cp android/app/build/outputs/apk/release/app-armeabi-v7a-release.apk "${ARMV7}"
+          SHA64="$(sha256sum "${ARM64}" | awk '{print $1}')"
+          SHA32="$(sha256sum "${ARMV7}" | awk '{print $1}')"
+          SIZE64="$(du -h "${ARM64}" | awk '{print $1}')"
+          SIZE32="$(du -h "${ARMV7}" | awk '{print $1}')"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "filename=${OUT_NAME}" >> "$GITHUB_OUTPUT"
-          echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
-          ls -lh "${OUT_NAME}"
+          echo "arm64_name=GestureFX-${TAG}-arm64-v8a.apk" >> "$GITHUB_OUTPUT"
+          echo "armv7_name=GestureFX-${TAG}-armeabi-v7a.apk" >> "$GITHUB_OUTPUT"
+          echo "sha64=${SHA64}" >> "$GITHUB_OUTPUT"
+          echo "sha32=${SHA32}" >> "$GITHUB_OUTPUT"
+          echo "size64=${SIZE64}" >> "$GITHUB_OUTPUT"
+          echo "size32=${SIZE32}" >> "$GITHUB_OUTPUT"
+          ls -lh dist/
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.asset.outputs.tag }}
-          name: GestureFX ${{ steps.asset.outputs.tag }} (Debug Preview)
+          name: GestureFX ${{ steps.asset.outputs.tag }} (Optimized Split Release)
           prerelease: true
-          files: ${{ steps.asset.outputs.filename }}
+          files: |
+            dist/GestureFX-${{ steps.asset.outputs.tag }}-arm64-v8a.apk
+            dist/GestureFX-${{ steps.asset.outputs.tag }}-armeabi-v7a.apk
           body: |
-            ## GestureFX ${{ steps.asset.outputs.tag }} — Debug Preview APK
+            ## GestureFX ${{ steps.asset.outputs.tag }} — Optimized Split Release APKs
 
-            Real-time, 100% offline Android camera VFX & hand-gesture studio (**Phases 0–4**).
+            Same full feature set (**Phases 0–4**, all 25 GLSL shaders, both offline MediaPipe models) — shrunk via **R8**, **`shrinkResources`**, **ABI splits**, and **compressed native `.so` libraries** (`.task`/`.tflite` stay uncompressed for zero-copy `mmap`).
 
-            - **Asset:** `${{ steps.asset.outputs.filename }}` (universal: `arm64-v8a`, `armeabi-v7a`, `x86`)
-            - **SHA-256:** `${{ steps.asset.outputs.sha256 }}`
-            - **Bundled Models (uncompressed):** `gesture_recognizer.task` (8.37 MB), `selfie_segmenter.tflite` (249 KB)
-            - **Bundled Shaders:** 25 GLSL ES 3.0 shaders
+            | Device ABI | APK | Size | SHA-256 |
+            |---|---|---|---|
+            | **`arm64-v8a`** *(modern phones, incl. Poco X7 Pro)* | `${{ steps.asset.outputs.arm64_name }}` | `${{ steps.asset.outputs.size64 }}` | `${{ steps.asset.outputs.sha64 }}` |
+            | **`armeabi-v7a`** *(older 32-bit Android)* | `${{ steps.asset.outputs.armv7_name }}` | `${{ steps.asset.outputs.size32 }}` | `${{ steps.asset.outputs.sha32 }}` |
+
             - **Requirements:** Android 10+ (`minSdk = 29`); enable *Install unknown apps* to sideload.
+            - **Note:** Signed with preview debug keystore so it installs directly; physical-device testing (incl. R8 MediaPipe runtime check) is recommended.
 
             ---
             Created by **Parhamgd** · GitHub: [IDKWTCH](https://github.com/IDKWTCH) · Telegram: [@imnotokyt](https://t.me/imnotokyt)

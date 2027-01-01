@@ -15,8 +15,8 @@ android {
         applicationId = "com.gesturefx.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -26,11 +26,24 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            // Use debug keystore fallback so GitHub preview release APKs are directly sideloadable.
+            // Replace with a dedicated release keystore config before Play Store publishing.
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
         }
     }
 
@@ -49,11 +62,16 @@ android {
     }
 
     androidResources {
-        // Keep MediaPipe .task models uncompressed so TFLite/MediaPipe can mmap them directly.
+        // Keep MediaPipe .task/.tflite models uncompressed so TFLite/MediaPipe can mmap them directly.
         noCompress += listOf("task", "tflite")
     }
 
     packaging {
+        jniLibs {
+            // Compress native .so libraries inside the APK to shrink download size (~50% smaller);
+            // Android extracts them on install while .task/.tflite models stay uncompressed for mmap.
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
