@@ -148,6 +148,8 @@ fun CameraHudScreen(
     onToggleHandOverlay: () -> Unit,
     onToggleRemoteGestures: () -> Unit,
     onDismissInlineHint: () -> Unit,
+    onDismissError: () -> Unit,
+    onCopyDiagnostics: (String) -> Unit,
     onToggleRecord: () -> Unit,
     onSwitchCamera: () -> Unit
 ) {
@@ -194,7 +196,10 @@ fun CameraHudScreen(
 
         // Preview-only live hand skeleton + pinch feedback (never recorded into MP4 video).
         if (state.showHandOverlay) {
-            HandSkeletonOverlay(handState = handState)
+            HandSkeletonOverlay(
+                handState = handState,
+                analysisAspect = state.analysisAspect
+            )
         }
 
         // Top subtle vignette for HUD legibility.
@@ -298,7 +303,7 @@ fun CameraHudScreen(
         )
 
         // Short 1-line contextual Persian explanation for the currently selected tab.
-        if (state.showInlineHint && !state.isRecording && !state.showGuideSheet) {
+        if (state.showInlineHint && !state.isRecording && !state.showGuideSheet && state.errorMessage == null) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 Text(
                     text = GestureGuideTexts.modeHint(state.interactionMode),
@@ -318,6 +323,26 @@ fun CameraHudScreen(
             }
         }
 
+        // High-visibility dismissible error banner so camera/GL/ML/recorder issues are NEVER silent.
+        state.errorMessage?.let { errMsg ->
+            Text(
+                text = "⚠ $errMsg  (tap to dismiss)",
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 54.dp, start = 12.dp, end = 12.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xE65C0B24))
+                    .border(1.dp, NeonMagenta, RoundedCornerShape(12.dp))
+                    .clickable { onDismissError() }
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            )
+        }
+
         AnimatedVisibility(
             visible = state.gestureHintToast != null,
             enter = fadeIn(),
@@ -325,7 +350,7 @@ fun CameraHudScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = if (state.showInlineHint && !state.isRecording) 94.dp else 62.dp)
+                .padding(top = if ((state.showInlineHint && !state.isRecording) || state.errorMessage != null) 104.dp else 62.dp)
         ) {
             state.gestureHintToast?.let { toast ->
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -388,6 +413,11 @@ fun CameraHudScreen(
             QuickGuideOverlay(
                 remoteGesturesEnabled = state.remoteGesturesEnabled,
                 showHandOverlay = state.showHandOverlay,
+                cameraDiagnostics = state.cameraDiagnostics,
+                mlDiagnostics = state.mlDiagnostics,
+                segmenterDiagnostics = state.segmenterDiagnostics,
+                lastError = state.lastMlError ?: state.errorMessage,
+                onCopyDiagnostics = onCopyDiagnostics,
                 onToggleRemoteGestures = onToggleRemoteGestures,
                 onToggleHandOverlay = onToggleHandOverlay,
                 onDismiss = onDismissGuide
@@ -424,7 +454,7 @@ private fun TopTelemetryBar(
             )
             Spacer(Modifier.width(5.dp))
             Text(
-                text = "${state.previewFps.toInt()}fps · ${state.performanceTier.shortLabel}",
+                text = "${state.previewFps.toInt()}fps · ML ${state.mlFps.toInt()}Hz",
                 color = Color.White,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
@@ -472,18 +502,24 @@ private fun TopTelemetryBar(
                         SegmenterStatus.MODEL_MISSING, SegmenterStatus.ERROR -> NeonMagenta
                     }
                 } else {
-                    val color = when (state.trackingStatus) {
-                        TrackingStatus.ACTIVE -> if (state.handsDetected > 0) CyberCyan else Color.White.copy(alpha = 0.78f)
-                        TrackingStatus.INITIALIZING -> SignalGold
-                        TrackingStatus.MODEL_MISSING, TrackingStatus.ERROR -> NeonMagenta
+                    val hasMlErr = state.trackingStatus == TrackingStatus.ERROR ||
+                        state.trackingStatus == TrackingStatus.MODEL_MISSING ||
+                        (state.handsDetected == 0 && state.lastMlError != null && !state.lastMlError.startsWith("Seg"))
+                    val color = when {
+                        hasMlErr -> NeonMagenta
+                        state.trackingStatus == TrackingStatus.ACTIVE -> if (state.handsDetected > 0) CyberCyan else Color.White.copy(alpha = 0.85f)
+                        else -> SignalGold
                     }
                     val text = when {
+                        state.trackingStatus == TrackingStatus.MODEL_MISSING -> state.trackingStatus.label
+                        hasMlErr -> "ML ERR"
                         state.trackingStatus == TrackingStatus.ACTIVE && state.handsDetected > 0 -> {
                             val g = if (state.dominantGesture != "None") {
                                 " · ${GestureGuideTexts.gestureLabelFa(state.dominantGesture)}"
                             } else ""
                             "✋${state.handsDetected}$g"
                         }
+                        state.trackingStatus == TrackingStatus.ACTIVE -> "ML ${state.activeDelegate}"
                         else -> state.trackingStatus.label
                     }
                     text to color

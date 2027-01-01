@@ -112,6 +112,12 @@ class MainActivity : ComponentActivity() {
                     onToggleHandOverlay = viewModel::toggleHandOverlay,
                     onToggleRemoteGestures = viewModel::toggleRemoteGestures,
                     onDismissInlineHint = viewModel::dismissInlineHint,
+                    onDismissError = viewModel::dismissError,
+                    onCopyDiagnostics = { report ->
+                        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("GestureFX Diagnostics", report))
+                        viewModel.notifyDiagnosticsCopied()
+                    },
                     onToggleRecord = viewModel::toggleRecording,
                     onSwitchCamera = viewModel::switchCamera
                 )

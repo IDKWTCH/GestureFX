@@ -29,23 +29,54 @@ import java.util.concurrent.atomic.AtomicReference
 class PersonSegmenterWorker(
     context: Context,
     private val maskStateRef: AtomicReference<PersonMaskFrame?>,
-    private val onStatusChange: (SegmenterStatus) -> Unit
+    private val onStatusChange: (SegmenterStatus) -> Unit,
+    private val onError: (String) -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "GestureFX-Seg")
     }
+    private val modelLock = Any()
 
+    @Volatile
     private var segmenter: ImageSegmenter? = null
     private val released = AtomicBoolean(false)
     private val initRequested = AtomicBoolean(false)
     @Volatile
     var enabled: Boolean = false
 
-    private var frameCounter = 0
+    private val frameCounter = java.util.concurrent.atomic.AtomicInteger(0)
+    private val sentFrameCount = java.util.concurrent.atomic.AtomicLong(0L)
+    private val resultCount = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile
     private var frameStride = 2
+    @Volatile
     private var lastInferStartMs = 0L
+    private var lastSentTimestampMs = 0L
+    @Volatile
+    private var lastErrorReportedMs = 0L
     private var prevSmoothedMask: ByteArray? = null
+
+    @Volatile
+    var activeDelegateName: String = "-"
+        private set
+    @Volatile
+    var lastError: String? = null
+        private set
+
+    fun shouldProcessNextFrame(): Boolean {
+        if (!enabled || released.get()) return false
+        if (segmenter == null) {
+            ensureInitialized()
+            return false
+        }
+        return frameCounter.incrementAndGet() % frameStride == 0
+    }
+
+    fun buildDiagnostics(): String {
+        val err = lastError?.let { " | err=${it.take(50)}" } ?: ""
+        return "Seg/$activeDelegateName · sent=${sentFrameCount.get()} res=${resultCount.get()}$err"
+    }
 
     fun ensureInitialized() {
         if (released.get() || !initRequested.compareAndSet(false, true)) return
@@ -56,31 +87,43 @@ class PersonSegmenterWorker(
         }
     }
 
-    fun processBitmap(uprightBitmap: Bitmap) {
+    fun processBitmap(uprightBitmap: Bitmap, forceRun: Boolean = false) {
         if (!enabled || released.get()) return
         if (segmenter == null) {
             ensureInitialized()
             return
         }
+        if (!forceRun && !shouldProcessNextFrame()) return
 
-        frameCounter++
-        if (frameCounter % frameStride != 0) return
-
-        val nowMs = SystemClock.elapsedRealtime()
-        lastInferStartMs = nowMs
         try {
-            val mpImage = BitmapImageBuilder(uprightBitmap).build()
-            segmenter?.segmentAsync(mpImage, nowMs)
+            val safeBitmap = if (uprightBitmap.config == Bitmap.Config.ARGB_8888) {
+                uprightBitmap
+            } else {
+                uprightBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                    ?: throw IllegalStateException("Segmenter bitmap copy failed (config=${uprightBitmap.config})")
+            }
+            val mpImage = BitmapImageBuilder(safeBitmap).build()
+            synchronized(modelLock) {
+                if (released.get()) return
+                val seg = segmenter ?: return
+                val ts = maxOf(SystemClock.elapsedRealtime(), lastSentTimestampMs + 1L)
+                lastSentTimestampMs = ts
+                lastInferStartMs = ts
+                sentFrameCount.incrementAndGet()
+                seg.segmentAsync(mpImage, ts)
+            }
         } catch (t: Throwable) {
-            Log.w(TAG, "Segmentation skipped: ${t.message}")
+            reportRuntimeError("Seg inference: ${t.javaClass.simpleName}: ${t.message}")
         }
     }
 
     fun release() {
         if (!released.compareAndSet(false, true)) return
         executor.execute {
-            runCatching { segmenter?.close() }
-            segmenter = null
+            synchronized(modelLock) {
+                runCatching { segmenter?.close() }
+                segmenter = null
+            }
             prevSmoothedMask = null
             maskStateRef.set(null)
         }
@@ -90,16 +133,36 @@ class PersonSegmenterWorker(
     private fun initializeModel() {
         val source = resolveAssetOrFile(SEGMENTER_MODEL_NAME)
         if (source == null) {
-            Log.w(TAG, "No $SEGMENTER_MODEL_NAME found in assets/models/ or filesDir/models/")
+            val msg = "No $SEGMENTER_MODEL_NAME found in assets/models/ or filesDir/models/"
+            Log.w(TAG, msg)
+            lastError = msg
             onStatusChange(SegmenterStatus.MODEL_MISSING)
+            onError(msg)
             return
         }
 
-        if (tryInit(source, Delegate.GPU) || tryInit(source, Delegate.CPU)) {
+        // Default to CPU first for reliable inference on Mali/Dimensity GPUs.
+        val cpuErr = tryInit(source, Delegate.CPU)
+        if (cpuErr == null) {
+            activeDelegateName = "CPU"
+            lastError = null
             onStatusChange(SegmenterStatus.ACTIVE)
-        } else {
-            onStatusChange(SegmenterStatus.ERROR)
+            return
         }
+
+        val gpuErr = tryInit(source, Delegate.GPU)
+        if (gpuErr == null) {
+            activeDelegateName = "GPU"
+            lastError = null
+            onStatusChange(SegmenterStatus.ACTIVE)
+            return
+        }
+
+        val msg = "Seg/CPU: $cpuErr | Seg/GPU: $gpuErr"
+        Log.e(TAG, msg)
+        lastError = msg
+        onStatusChange(SegmenterStatus.ERROR)
+        onError(msg)
     }
 
     private fun resolveAssetOrFile(fileName: String): Pair<Boolean, String>? {
@@ -116,7 +179,7 @@ class PersonSegmenterWorker(
         return null
     }
 
-    private fun tryInit(source: Pair<Boolean, String>, delegate: Delegate): Boolean {
+    private fun tryInit(source: Pair<Boolean, String>, delegate: Delegate): String? {
         return try {
             val (isAsset, path) = source
             val baseOptions = BaseOptions.builder()
@@ -140,23 +203,44 @@ class PersonSegmenterWorker(
                 .setOutputConfidenceMasks(true)
                 .setOutputCategoryMask(false)
                 .setResultListener { result, _ -> handleResult(result) }
-                .setErrorListener { err -> Log.e(TAG, "ImageSegmenter error", err) }
+                .setErrorListener { err ->
+                    reportRuntimeError("Seg/$delegate: ${err.javaClass.simpleName}: ${err.message}")
+                }
                 .build()
 
-            segmenter = ImageSegmenter.createFromOptions(appContext, options)
+            val created = ImageSegmenter.createFromOptions(appContext, options)
+            synchronized(modelLock) {
+                segmenter = created
+            }
             Log.i(TAG, "ImageSegmenter initialized with delegate=$delegate")
-            true
+            null
         } catch (t: Throwable) {
-            Log.w(TAG, "ImageSegmenter init failed ($delegate): ${t.message}")
-            false
+            val msg = "${t.javaClass.simpleName}: ${t.message}"
+            Log.w(TAG, "ImageSegmenter init failed ($delegate): $msg", t)
+            msg
+        }
+    }
+
+    private fun reportRuntimeError(msg: String) {
+        Log.e(TAG, msg)
+        lastError = msg
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastErrorReportedMs >= 1500L) {
+            lastErrorReportedMs = now
+            onError(msg)
         }
     }
 
     private fun handleResult(result: ImageSegmenterResult) {
         if (released.get()) return
         val nowMs = SystemClock.elapsedRealtime()
-        val inferMs = nowMs - lastInferStartMs
-        frameStride = if (inferMs > 30L) 3 else 2
+        resultCount.incrementAndGet()
+        val inferMs = (nowMs - lastInferStartMs).coerceAtLeast(0L)
+        frameStride = when {
+            inferMs > 55L -> 4
+            inferMs > 30L -> 3
+            else -> 2
+        }
 
         val masksOpt = result.confidenceMasks()
         if (!masksOpt.isPresent) return

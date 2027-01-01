@@ -39,5 +39,12 @@ data class StudioUiState(
     val showInlineHint: Boolean = true,
     val gestureHintToast: String? = null,
     val lastSavedVideoInfo: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val activeDelegate: String = "-",
+    val activeMlModel: String = "-",
+    val mlDiagnostics: String = "ML waiting…",
+    val cameraDiagnostics: String = "Camera waiting…",
+    val segmenterDiagnostics: String = "Seg standby",
+    val lastMlError: String? = null,
+    val analysisAspect: Float = 0f
 )

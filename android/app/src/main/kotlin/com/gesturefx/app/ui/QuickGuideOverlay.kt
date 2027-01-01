@@ -63,6 +63,11 @@ object GestureGuideTexts {
 fun QuickGuideOverlay(
     remoteGesturesEnabled: Boolean,
     showHandOverlay: Boolean,
+    cameraDiagnostics: String,
+    mlDiagnostics: String,
+    segmenterDiagnostics: String,
+    lastError: String?,
+    onCopyDiagnostics: (String) -> Unit,
     onToggleRemoteGestures: () -> Unit,
     onToggleHandOverlay: () -> Unit,
     onDismiss: () -> Unit
@@ -173,13 +178,66 @@ fun QuickGuideOverlay(
                 GuideRow("FX", "جوهر مایع، ذوب تصویر (Datamosh)، رعدوبرق و گوی پلاسما بین دو دست")
                 GuideRow("Lab", "هولوگرام ۳بعدی، نقاشی نئونی در هوا (AirDraw) و پریست‌های آماده")
 
-                Spacer(Modifier.height(4.dp))
-                Button(
-                    onClick = onDismiss,
+                // Live ML / Camera diagnostics so any device issue can be spotted or copied in 1 tap.
+                val reportText = buildString {
+                    appendLine("GestureFX v1.1.1 diagnostics")
+                    appendLine("Camera: $cameraDiagnostics")
+                    appendLine("HandML: $mlDiagnostics")
+                    appendLine("SegML: $segmenterDiagnostics")
+                    if (!lastError.isNullOrBlank()) {
+                        append("Error: $lastError")
+                    }
+                }
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x33000000))
+                            .border(
+                                1.dp,
+                                if (lastError != null) NeonMagenta.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "Diagnostics",
+                            color = if (lastError != null) NeonMagenta else EmeraldLive,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(text = cameraDiagnostics, color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp)
+                        Text(text = mlDiagnostics, color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp)
+                        Text(text = segmenterDiagnostics, color = Color.White.copy(alpha = 0.75f), fontSize = 10.sp)
+                        if (!lastError.isNullOrBlank()) {
+                            Text(text = "ERR: $lastError", color = NeonMagenta, fontSize = 10.sp)
+                        }
+                    }
+                }
+
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("فهمیدم، بزن بریم!", fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = { onCopyDiagnostics(reportText) },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0x33FFFFFF),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("کپی گزارش", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black)
+                    ) {
+                        Text("فهمیدم!", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

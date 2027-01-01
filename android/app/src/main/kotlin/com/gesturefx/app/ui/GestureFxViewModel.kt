@@ -72,6 +72,15 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         }
     )
 
+    private val analysisFramesReceived = java.util.concurrent.atomic.AtomicLong(0L)
+    private val analysisErrorsCount = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile
+    private var lastAnalysisInfo: String = "Camera waiting…"
+    @Volatile
+    private var lastAnalysisAspect: Float = 0f
+    @Volatile
+    private var lastAnalysisErrorReportMs: Long = 0L
+
     private val renderer = GestureFxRenderer(
         context = application,
         handStateRef = handStateRef,
@@ -85,6 +94,9 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         },
         onStatsUpdate = { fps, freezeCount, ringActive, hasPlate, cloneCount ->
             val handSnapshot = handStateRef.get()
+            val camCount = analysisFramesReceived.get()
+            val camErrs = analysisErrorsCount.get()
+            val camDiag = "$lastAnalysisInfo · rx=$camCount" + if (camErrs > 0L) " err=$camErrs" else ""
             _uiState.update {
                 it.copy(
                     previewFps = fps,
@@ -94,7 +106,14 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
                     cloneCount = cloneCount,
                     mlFps = handSnapshot.mlFps,
                     handsDetected = handSnapshot.hands.size,
-                    dominantGesture = handSnapshot.dominantGesture
+                    dominantGesture = handSnapshot.dominantGesture,
+                    activeDelegate = handWorker.activeDelegateName,
+                    activeMlModel = handWorker.activeModelName,
+                    mlDiagnostics = handWorker.buildDiagnostics(),
+                    segmenterDiagnostics = segmenterWorker.buildDiagnostics(),
+                    cameraDiagnostics = camDiag,
+                    lastMlError = handWorker.lastError ?: segmenterWorker.lastError ?: it.lastMlError,
+                    analysisAspect = lastAnalysisAspect
                 )
             }
         },
@@ -115,6 +134,9 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         },
         onGestureEvent = { event ->
             viewModelScope.launch { handleGestureEvent(event) }
+        },
+        onError = { msg ->
+            _uiState.update { it.copy(errorMessage = msg, lastMlError = msg) }
         }
     )
 
@@ -123,6 +145,9 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         maskStateRef = maskStateRef,
         onStatusChange = { status ->
             _uiState.update { it.copy(segmenterStatus = status) }
+        },
+        onError = { msg ->
+            _uiState.update { it.copy(errorMessage = msg, lastMlError = msg) }
         }
     )
 
@@ -312,9 +337,13 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
     fun stampClone() {
         segmenterWorker.enabled = true
         segmenterWorker.ensureInitialized()
+        if (maskStateRef.get() == null) {
+            showToast("مدل تفکیک هنوز آماده نشده؛ ۲ ثانیه صبر کن")
+            return
+        }
         renderer.stampClone()
         renderer.triggerFlash()
-        showToast("Clone stamped")
+        showToast("کلون ثبت شد!")
     }
 
     fun toggleAutoCloneTrail() {
@@ -480,15 +509,48 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(errorMessage = null) }
     }
 
+    fun notifyDiagnosticsCopied() {
+        showToast("گزارش خطا کپی شد!")
+    }
+
     private fun dispatchAnalysisFrame(imageProxy: ImageProxy, isFrontCamera: Boolean) {
         try {
-            val bitmap = imageProxyToUprightBitmap(imageProxy, isFrontCamera)
-            handWorker.processBitmap(bitmap, isFrontCamera)
-            if (segmenterWorker.enabled) {
-                segmenterWorker.processBitmap(bitmap)
+            val rxCount = analysisFramesReceived.incrementAndGet()
+            val rot = imageProxy.imageInfo.rotationDegrees
+            val fmtLabel = when (imageProxy.format) {
+                android.graphics.PixelFormat.RGBA_8888 -> "RGBA"
+                android.graphics.ImageFormat.YUV_420_888 -> "YUV"
+                else -> "F${imageProxy.format}"
             }
-        } catch (_: Throwable) {
-            // Skip malformed frame safely without stalling CameraX analysis loop.
+            if (rxCount == 1L || rxCount % 30L == 0L) {
+                lastAnalysisInfo = "${imageProxy.width}×${imageProxy.height} r$rot $fmtLabel"
+                val uprightW = if (rot % 180 != 0) imageProxy.height else imageProxy.width
+                val uprightH = if (rot % 180 != 0) imageProxy.width else imageProxy.height
+                if (uprightH > 0) {
+                    lastAnalysisAspect = uprightW.toFloat() / uprightH.toFloat()
+                }
+            }
+
+            val runHand = handWorker.shouldProcessNextFrame()
+            val runSeg = segmenterWorker.shouldProcessNextFrame()
+            if (!runHand && !runSeg) return
+
+            val bitmap = imageProxyToUprightBitmap(imageProxy, isFrontCamera)
+            if (runHand) {
+                handWorker.processBitmap(bitmap, isFrontCamera, forceRun = true)
+            }
+            if (runSeg) {
+                segmenterWorker.processBitmap(bitmap, forceRun = true)
+            }
+        } catch (t: Throwable) {
+            analysisErrorsCount.incrementAndGet()
+            val msg = "Frame analysis: ${t.javaClass.simpleName}: ${t.message}"
+            android.util.Log.e("GestureFX.Analysis", msg, t)
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastAnalysisErrorReportMs >= 1500L) {
+                lastAnalysisErrorReportMs = now
+                _uiState.update { it.copy(errorMessage = msg, lastMlError = msg) }
+            }
         } finally {
             imageProxy.close()
         }
@@ -508,7 +570,14 @@ class GestureFxViewModel(application: Application) : AndroidViewModel(applicatio
         if (transformed !== raw) {
             raw.recycle()
         }
-        return transformed
+        return if (transformed.config == Bitmap.Config.ARGB_8888) {
+            transformed
+        } else {
+            val argb = transformed.copy(Bitmap.Config.ARGB_8888, false)
+                ?: throw IllegalStateException("ARGB_8888 conversion returned null (config=${transformed.config})")
+            if (argb !== transformed) transformed.recycle()
+            argb
+        }
     }
 
     private fun syncSegmenterNeed() {

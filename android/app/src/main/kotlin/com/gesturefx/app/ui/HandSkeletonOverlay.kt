@@ -25,12 +25,37 @@ private val HAND_BONE_PAIRS = listOf(
 private val FINGERTIP_INDICES = setOf(4, 8, 12, 16, 20)
 
 /**
+ * Maps normalized upright analysis coordinates [0, 1] into viewport pixels using the same
+ * center-crop logic as `oes_to_rgba.frag` so landmarks sit accurately over the live camera feed.
+ */
+internal fun mapLandmarkToViewport(
+    nx: Float,
+    ny: Float,
+    viewW: Float,
+    viewH: Float,
+    analysisAspect: Float
+): Offset {
+    if (analysisAspect <= 0f || viewW <= 0f || viewH <= 0f) {
+        return Offset(nx * viewW, ny * viewH)
+    }
+    val viewAspect = viewW / viewH
+    return if (viewAspect < analysisAspect) {
+        val cropScaleX = (viewAspect / analysisAspect).coerceAtLeast(0.01f)
+        Offset(((nx - 0.5f) / cropScaleX + 0.5f) * viewW, ny * viewH)
+    } else {
+        val cropScaleY = (analysisAspect / viewAspect).coerceAtLeast(0.01f)
+        Offset(nx * viewW, ((ny - 0.5f) / cropScaleY + 0.5f) * viewH)
+    }
+}
+
+/**
  * Lightweight preview-only overlay showing tracked 21-point hand skeletons,
  * fingertip dots, and live thumb-index pinch rings (never baked into recorded MP4 video).
  */
 @Composable
 fun HandSkeletonOverlay(
     handState: HandTrackingState,
+    analysisAspect: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     if (handState.hands.isEmpty()) return
@@ -50,8 +75,8 @@ fun HandSkeletonOverlay(
                 val pB = pts[b]
                 drawLine(
                     color = baseColor.copy(alpha = 0.70f),
-                    start = Offset(pA.x * w, pA.y * h),
-                    end = Offset(pB.x * w, pB.y * h),
+                    start = mapLandmarkToViewport(pA.x, pA.y, w, h, analysisAspect),
+                    end = mapLandmarkToViewport(pB.x, pB.y, w, h, analysisAspect),
                     strokeWidth = 4f,
                     cap = StrokeCap.Round
                 )
@@ -59,7 +84,7 @@ fun HandSkeletonOverlay(
 
             // Joints & glowing fingertips
             pts.forEachIndexed { i, lm ->
-                val center = Offset(lm.x * w, lm.y * h)
+                val center = mapLandmarkToViewport(lm.x, lm.y, w, h, analysisAspect)
                 val isTip = i in FINGERTIP_INDICES
                 drawCircle(
                     color = if (isTip) Color.White else baseColor,
@@ -79,12 +104,14 @@ fun HandSkeletonOverlay(
             // Pinch indicator ring between thumb tip (4) and index tip (8)
             val thumb = pts[GestureMetrics.THUMB_TIP]
             val index = pts[GestureMetrics.INDEX_TIP]
-            val pinchMid = Offset((thumb.x + index.x) * 0.5f * w, (thumb.y + index.y) * 0.5f * h)
+            val thumbPos = mapLandmarkToViewport(thumb.x, thumb.y, w, h, analysisAspect)
+            val indexPos = mapLandmarkToViewport(index.x, index.y, w, h, analysisAspect)
+            val pinchMid = Offset((thumbPos.x + indexPos.x) * 0.5f, (thumbPos.y + indexPos.y) * 0.5f)
             val pinchColor = if (hand.isPinching) SignalGold else Color.White.copy(alpha = 0.35f)
             drawLine(
                 color = pinchColor,
-                start = Offset(thumb.x * w, thumb.y * h),
-                end = Offset(index.x * w, index.y * h),
+                start = thumbPos,
+                end = indexPos,
                 strokeWidth = if (hand.isPinching) 6f else 2f,
                 cap = StrokeCap.Round
             )
